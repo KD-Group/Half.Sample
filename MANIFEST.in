@@ -1,0 +1,2 @@
+prune cpp_build
+include sample/sample.exe

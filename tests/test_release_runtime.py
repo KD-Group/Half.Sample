@@ -21,7 +21,7 @@ def pe_image(machine):
 
 
 def prepare_checkout(root, machine):
-    for name in ('setup.py', 'pyproject.toml', 'scripts/prepare_runtime.py'):
+    for name in ('setup.py', 'pyproject.toml', 'MANIFEST.in', 'scripts/prepare_runtime.py'):
         (root / name).parent.mkdir(exist_ok=True)
         shutil.copyfile(str(ROOT / name), str(root / name))
     shutil.copytree(str(ROOT / 'sample'), str(root / 'sample'), ignore=shutil.ignore_patterns('*.exe', '__pycache__'))
@@ -39,6 +39,13 @@ def run(root, *args):
 
 def test_runtime_packages_share_x64_executable(tmp_path):
     binary = prepare_checkout(tmp_path, 0x8664)
+    # 0.1.27 kept the executable as a data_file and used the pure-Python build directory.
+    old_metadata = tmp_path / 'half_sample.egg-info'
+    old_metadata.mkdir()
+    (old_metadata / 'SOURCES.txt').write_text('setup.py\ncpp_build/sample.exe\nsample/__init__.py\n')
+    old_build = tmp_path / 'build/lib/sample'
+    old_build.mkdir(parents=True)
+    (old_build / '__init__.py').write_bytes(b'# old build')
     prepared = run(tmp_path, 'scripts/prepare_runtime.py')
     assert prepared.returncode == 0, prepared.stdout
     assert (tmp_path / 'rust/runtime/windows-x86_64/sample.exe').read_bytes() == binary
@@ -53,12 +60,17 @@ def test_runtime_packages_share_x64_executable(tmp_path):
     assert built.returncode == 0, built.stdout
     wheel, = (tmp_path / 'dist').glob('*-py3-none-win_amd64.whl')
     with zipfile.ZipFile(str(wheel)) as archive:
+        assert [n for n in archive.namelist() if Path(n).name == 'sample.exe'] == ['sample/sample.exe']
         assert archive.read('sample/sample.exe') == binary
+        assert archive.read('sample/__init__.py') != b'# old build'
         metadata, = (name for name in archive.namelist() if name.endswith('.dist-info/WHEEL'))
         assert b'Root-Is-Purelib: false' in archive.read(metadata)
     sdist, = (tmp_path / 'dist').glob('*.tar.gz')
     with tarfile.open(str(sdist)) as archive:
-        member, = (member for member in archive if member.name.endswith('/sample/sample.exe'))
+        executables = [member for member in archive if Path(member.name).name == 'sample.exe']
+        assert len(executables) == 1, [member.name for member in executables]
+        member, = executables
+        assert member.name.endswith('/sample/sample.exe')
         assert archive.extractfile(member).read() == binary
         assert member.mtime == 1609459200
 
