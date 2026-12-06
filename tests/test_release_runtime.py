@@ -9,6 +9,8 @@ import sys
 import tarfile
 import zipfile
 
+from scripts.check_packages import wheel_runtime_member
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -46,6 +48,7 @@ def test_runtime_packages_share_x64_executable(tmp_path):
     old_build = tmp_path / 'build/lib/sample'
     old_build.mkdir(parents=True)
     (old_build / '__init__.py').write_bytes(b'# old build')
+    (old_build / 'sample.exe').write_bytes(b'old executable')
     prepared = run(tmp_path, 'scripts/prepare_runtime.py')
     assert prepared.returncode == 0, prepared.stdout
     assert (tmp_path / 'rust/runtime/windows-x86_64/sample.exe').read_bytes() == binary
@@ -60,11 +63,16 @@ def test_runtime_packages_share_x64_executable(tmp_path):
     assert built.returncode == 0, built.stdout
     wheel, = (tmp_path / 'dist').glob('*-py3-none-win_amd64.whl')
     with zipfile.ZipFile(str(wheel)) as archive:
-        assert [n for n in archive.namelist() if Path(n).name == 'sample.exe'] == ['sample/sample.exe']
-        assert archive.read('sample/sample.exe') == binary
-        assert archive.read('sample/__init__.py') != b'# old build'
+        runtime = wheel_runtime_member(wheel, archive)
+        assert archive.read(runtime) == binary
+        assert archive.read(runtime.rsplit('/', 1)[0] + '/__init__.py') == (ROOT / 'sample/__init__.py').read_bytes()
         metadata, = (name for name in archive.namelist() if name.endswith('.dist-info/WHEEL'))
         assert b'Root-Is-Purelib: false' in archive.read(metadata)
+    installed = tmp_path / 'installed'
+    result = run(tmp_path, '-m', 'pip', 'install', '--no-index', '--no-deps', '--target', str(installed), str(wheel))
+    assert result.returncode == 0, result.stdout
+    assert (installed / 'sample/__init__.py').read_bytes() == (ROOT / 'sample/__init__.py').read_bytes()
+    assert (installed / 'sample/sample.exe').read_bytes() == binary
     sdist, = (tmp_path / 'dist').glob('*.tar.gz')
     with tarfile.open(str(sdist)) as archive:
         executables = [member for member in archive if Path(member.name).name == 'sample.exe']

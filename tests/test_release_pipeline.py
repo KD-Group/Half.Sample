@@ -87,17 +87,35 @@ def test_only_explicit_not_found_can_mean_unpublished(monkeypatch):
             publish_release.api("https://example.invalid/", optional=True)
 
 
-def test_package_archive_must_contain_single_matching_executable(tmp_path):
+@pytest.mark.parametrize("location", [
+    "sample/sample.exe",
+    "half_sample-1.2.3.data/purelib/sample/sample.exe",
+])
+def test_package_archive_must_contain_single_matching_executable(tmp_path, location):
     import zipfile
 
-    archive = tmp_path / "wheel.whl"
+    archive = tmp_path / "half_sample-1.2.3-py3-none-win_amd64.whl"
     with zipfile.ZipFile(str(archive), "w") as wheel:
-        wheel.writestr("sample/bin/sample.exe", b"release")
+        wheel.writestr(location, b"release")
     expected = hashlib.sha256(b"release").hexdigest()
     check_packages.check_runtime(archive, expected)
-    with pytest.raises(ValueError, match="wheel.whl"):
+    with pytest.raises(ValueError, match=archive.name):
         check_packages.check_runtime(archive, "wrong")
     with zipfile.ZipFile(str(archive), "a") as wheel:
         wheel.writestr("other/sample.exe", b"release")
-    with pytest.raises(ValueError, match="wheel.whl"):
+    with pytest.raises(ValueError, match=archive.name):
         check_packages.check_runtime(archive, expected)
+
+
+@pytest.mark.parametrize("location", [
+    "sample/bin/sample.exe", "half_sample-1.2.3.data/scripts/sample/sample.exe",
+    "other-1.2.3.data/purelib/sample/sample.exe",
+])
+def test_wheel_rejects_executable_outside_installed_package(tmp_path, location):
+    import zipfile
+
+    archive = tmp_path / "half_sample-1.2.3-py3-none-win_amd64.whl"
+    with zipfile.ZipFile(str(archive), "w") as wheel:
+        wheel.writestr(location, b"release")
+    with pytest.raises(ValueError, match=archive.name):
+        check_packages.check_runtime(archive, hashlib.sha256(b"release").hexdigest())

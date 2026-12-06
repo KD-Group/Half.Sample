@@ -57,8 +57,21 @@ def crate_path(version):
     return ARTIFACTS / "half-sample-{}.crate".format(version)
 
 
+def wheel_runtime_member(wheel, archive):
+    # pip installs both layouts next to sample/__init__.py on Windows.
+    dist_version = "-".join(wheel.name.split("-")[:2])
+    valid = {"sample/sample.exe", dist_version + ".data/purelib/sample/sample.exe"}
+    entries = [name for name in archive.namelist() if Path(name).name.lower() == "sample.exe"]
+    if len(entries) != 1 or entries[0] not in valid:
+        raise ValueError("{} must install exactly one executable at sample/sample.exe: {}".format(wheel, entries))
+    return entries[0]
+
+
 def check_runtime(path, expected):
-    if zipfile.is_zipfile(str(path)):
+    if path.suffix == ".whl":
+        with zipfile.ZipFile(str(path)) as archive:
+            payload = archive.read(wheel_runtime_member(path, archive))
+    elif zipfile.is_zipfile(str(path)):
         with zipfile.ZipFile(str(path)) as archive:
             entries = [n for n in archive.namelist() if Path(n).name == "sample.exe"]
             payload = archive.read(entries[0]) if len(entries) == 1 else None

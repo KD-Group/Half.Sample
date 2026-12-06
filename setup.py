@@ -21,6 +21,8 @@ def require_runtime():
 class BuildPython(build_py):
     def run(self):
         require_runtime()
+        # Legacy wheel reuses build/lib; timestamps there may belong to an earlier release.
+        self.force = True
         super().run()
 
 
@@ -64,7 +66,7 @@ class WindowsWheel(bdist_wheel):
 
 setup(
     name='half_sample',
-    version='0.1.28',
+    version='0.1.29',
     author='kunde',
     author_email='gzkunde@163.com',
     description='sample data and analysis',
