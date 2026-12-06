@@ -24,6 +24,18 @@ def create_source_checkout(root):
 
 
 class DriverDiscoveryTest(unittest.TestCase):
+    def test_installed_package_prefers_its_own_runtime_to_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundled = root / 'sample' / 'sample.exe'
+            bundled.parent.mkdir()
+            bundled.touch()
+            with mock.patch.object(sample_module, '_SOURCE_ROOT', root), \
+                    mock.patch.object(sys, 'executable', str(root / 'bin' / 'python.exe')), \
+                    mock.patch.object(sys, 'prefix', str(root)), \
+                    mock.patch.object(sample_module.shutil, 'which', side_effect=AssertionError('consulted PATH')):
+                self.assertEqual(Sampler().execution_path, str(bundled.resolve()))
+
     def test_installed_package_ignores_unrelated_sconstruct(self):
         original_cwd = Path.cwd()
         with tempfile.TemporaryDirectory() as directory:

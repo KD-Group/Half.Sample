@@ -30,7 +30,15 @@ else:
     env = Environment(CXX='g++-4.9', CPPFLAGS=['-std=c++11', '-pthread', '-O2'],
                       CPPPATH=[eigen_path], LIBS=['pthread'])
 
-sample_program = env.Program('cpp_build/sample.exe', sample_sources)
+sample_env = env
+if ARGUMENTS.get('RELEASE') == '1':
+    if sys.platform != 'win32':
+        Exit('RELEASE=1 requires Windows and x64 MSVC')
+    sample_env = Environment(tools=['msvc', 'mslink'], TARGET_ARCH='amd64',
+                             CCFLAGS=['/MT', '/EHsc', '/std:c++17', '/O2'],
+                             LINKFLAGS=['/MACHINE:X64', '/Brepro'], CPPPATH=[eigen_path])
+
+sample_program = sample_env.Program('cpp_build/sample.exe', sample_sources)
 Alias('sample.exe', sample_program)
 
 sample_instant_ai_test_sources = [

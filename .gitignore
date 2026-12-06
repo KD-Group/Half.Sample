@@ -43,6 +43,8 @@ __pycache__/
 
 # deploy
 sample_kd.egg-info
+half_sample.egg-info/
+artifacts/
 dist
 
 src/cmake-build-*

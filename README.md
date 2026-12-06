@@ -2,7 +2,32 @@
 
 [![Build status](https://ci.appveyor.com/api/projects/status/04ox7guybqotu67d?svg=true)](https://ci.appveyor.com/project/Wingsgo/half-sample)
 
-Half.Sample 是 Half 应用中的 C++ 采样程序和 Python 模块。本仓库同时提供独立的 PCI-1714U DAQ 能力验证程序；验证程序不改变原有 `sample.exe` 的行为。
+Half.Sample 提供 Windows x64 采集程序、Python 包和 Rust crate。两种客户端通过独立的 `sample.exe` 完成采集及波形拟合，也可以在没有采集卡的机器上显式选择模拟采集。仓库另有独立的 PCI-1714U DAQ 能力验证程序。
+
+## 使用发行包
+
+Python 项目通过 `pip install half-sample` 安装，沿用 `from sample import Sampler`。Rust 客户端首次公开发布后，在项目中执行 `cargo add half-sample`，将[模拟采集示例](rust/examples/mock.rs)放入 `src/main.rs` 并执行 `cargo run`。示例显式选择模拟模式，使用包内的程序输出实测及拟合波形。真机使用匹配的厂商驱动。[Rust 使用说明](rust/README.md)
+
+需要在安装程序中单独分发运行时时，从相应版本的 GitHub Release 获取 `half-sample-<版本>-windows-x86_64.zip` 及其 `.sha256` 文件，校验后将 `sample.exe` 放入应用安装目录。Rust 客户端支持显式指定此绝对路径。
+
+## AppVeyor 发布
+
+普通提交构建原生程序、Python wheel、sdist、Rust crate 和独立运行时附件，在打好的包上执行模拟采集。版本标签采用 `v<版本>`，例如 `v0.1.28`，并与 `setup.py`、`rust/Cargo.toml` 中的版本一致。标签任务通过测试后分别向 GitHub Releases、PyPI 和 crates.io 发布，并从 crates.io 安装精确版本进行回读验证。
+
+维护者在 AppVeyor 项目的加密环境变量中配置 PyPI 的 `PYPIPASSWORD`、用于本仓库发布附件的 `GITHUB_TOKEN` 和允许发布 `half-sample` 的 `CARGO_REGISTRY_TOKEN`。如果一个渠道已成功、另一个失败，可重试同一版本；流水线比对已发布文件的 SHA-256，发现内容冲突时报告文件名并停止。
+
+从 Windows x64 源码检出构建运行时和分发包时，在仓库根目录执行：
+
+```powershell
+scons -Q -j4 RELEASE=1 sample.exe
+python scripts/prepare_runtime.py
+python setup.py sdist bdist_wheel
+cargo package --locked --allow-dirty --manifest-path rust/Cargo.toml
+Copy-Item rust/target/package/*.crate artifacts/
+python -m scripts.check_packages inspect
+```
+
+从源码开发 Rust 客户端前先执行前两步，使本地 `rust/runtime/windows-x86_64/sample.exe` 与 Python 包使用同一份构建产物。
 
 ## 构建环境
 

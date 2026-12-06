@@ -1,32 +1,61 @@
+image: Visual Studio 2022
+
 environment:
-  PYTHON: "C:\\Python36"
+  PYTHON: C:\Python312-x64
   PYPIPASSWORD:
     secure: RGvnAogQh1u7iEqnqNDU3VbPyFbCNn44j7zo6KMLluoF7/XIn/Yc+DCO/Kcd4fQryu7S4Sc7LoI3QSKrlea9mIL6tvKx1Vyl+S2PgslxFMBe2MyNEjm3BHzWqZ4BgKMcUcedIlQcoIo7ddcrWJjwa2C6i+Wh83+9n8K/Pmu7t6KkYaRnCa78EOV3tkla0vGZjf/Um/z4EbIN/XzWFjLHrGZbGHI3FBkK6ZmfHs2nWCfxoWC/pcP+5NWaDm3HHAVG
 
 install:
-  - SET "PYTHONHOME=%PYTHON%"
-  - SET "PATH=%PYTHON%;%PYTHON%\\Scripts;%PATH%"
-  - c:\python36\python.exe -m pip install -U pip wheel setuptools twine
-  - pip install -r requirements.txt
-  - pip install -r requirements-dev.txt
-  - pip install scons
-
-before_test:
-  - python --version
-  - python -c "import sys; assert sys.version_info[:2] == (3, 6), sys.version"
-  - scons --version
-
-test_script:
-  - pycodestyle . --max-line-length=120 --exclude=src/3rdparty
-  - python -m pytest
+  - SET "PATH=%PYTHON%;%PYTHON%\Scripts;%USERPROFILE%\.cargo\bin;%PATH%"
+  - python -m pip install "scons==4.8.1" "setuptools==75.8.2" "wheel==0.45.1" twine
+  - if not exist C:\Python36-x64\python.exe curl.exe -fsSL https://www.python.org/ftp/python/3.6.8/python-3.6.8-amd64.exe -o "%TEMP%\python36-installer.exe"
+  - if not exist C:\Python36-x64\python.exe start "" /wait "%TEMP%\python36-installer.exe" /quiet TargetDir=C:\Python36-x64 Include_launcher=0 Include_test=0
+  - C:\Python36-x64\python.exe -m pip install --upgrade "pip==21.3.1"
+  - C:\Python36-x64\python.exe -m pip install "setuptools==59.6.0" "wheel==0.37.1" -r requirements.txt -r requirements-dev.txt
+  - if not exist "%USERPROFILE%\.cargo\bin\rustup.exe" curl.exe -fsSL https://win.rustup.rs/x86_64 -o "%TEMP%\rustup-init.exe"
+  - if not exist "%USERPROFILE%\.cargo\bin\rustup.exe" "%TEMP%\rustup-init.exe" -y --profile minimal --default-toolchain none
+  - rustup toolchain install 1.89.0-x86_64-pc-windows-msvc --profile minimal
+  - SET RUSTUP_TOOLCHAIN=1.89.0-x86_64-pc-windows-msvc
+  - ps: $env:SOURCE_DATE_EPOCH = git show -s --format=%ct HEAD
 
 build_script:
-  - scons -j%NUMBER_OF_PROCESSORS%
-  - if exist dist rmdir /s /q dist
-  - python setup.py sdist
+  - python -m scripts.check_packages version
+  - scons -j%NUMBER_OF_PROCESSORS% RELEASE=1
+
+test_script:
+  - C:\Python36-x64\python.exe -m pycodestyle sample scripts tests setup.py --max-line-length=120
+  - cpp_build\daq_capability_unit_tests.exe
+  - cpp_build\sample_instant_ai_unit_tests.exe
+  - C:\Python36-x64\python.exe -m pytest tests
+
+after_test:
+  # A source regression with external datasets can request a developer build. Recheck the release target.
+  - scons -j%NUMBER_OF_PROCESSORS% RELEASE=1 sample.exe
+  - python scripts\prepare_runtime.py
+  - python setup.py sdist --formats=gztar bdist_wheel
+  - python -m twine check dist\*
+  - cargo test --manifest-path rust\Cargo.toml --locked
+  - cargo package --manifest-path rust\Cargo.toml --locked --allow-dirty
+  - copy /y rust\target\package\*.crate artifacts\
+  - python -m scripts.check_packages inspect
+  - python -m scripts.check_packages python --python-version 3.6 --interpreter C:\Python36-x64\python.exe
+  - python -m scripts.check_packages python --python-version 3.11 --interpreter C:\Python311-x64\python.exe
+  - python -m scripts.check_packages python --python-version 3.12 --interpreter C:\Python312-x64\python.exe
+  - python -m scripts.check_packages rust
+  - cargo publish --manifest-path rust\Cargo.toml --registry crates-io --locked --allow-dirty --dry-run
+  - ps: |
+      $expected = (Get-ChildItem artifacts\*.crate).FullName
+      $repacked = (Get-ChildItem rust\target\package\*.crate).FullName
+      if ((Get-FileHash $expected).Hash -ne (Get-FileHash $repacked).Hash) {
+        throw "cargo publish --dry-run produced different bytes from the tested crate"
+      }
+
+artifacts:
+  - path: 'dist\*.whl'
+  - path: 'dist\*.tar.gz'
+  - path: 'artifacts\*.crate'
+  - path: 'artifacts\*.zip'
+  - path: 'artifacts\*.sha256'
 
 deploy_script:
-  - "echo [pypi] > %USERPROFILE%\\.pypirc"
-  - "echo username = __token__ >> %USERPROFILE%\\.pypirc"
-  - "echo password = %PYPIPASSWORD% >> %USERPROFILE%\\.pypirc"
-  - if "%APPVEYOR_REPO_TAG%"=="true" ( twine upload dist/* ) else ( echo "Not deploying because not a tagged commit." )
+  - python -m scripts.publish_release

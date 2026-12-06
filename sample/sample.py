@@ -57,6 +57,11 @@ class Sampler:
             if execution_path:
                 return execution_path
 
+        # Installed releases keep the matching runtime inside the Python package.
+        execution_path = _existing_file(_SOURCE_ROOT, 'sample', 'sample.exe')
+        if execution_path:
+            return execution_path
+
         # try the Python/frozen executable directory
         try:
             executable_directory = Path(sys.executable).parent

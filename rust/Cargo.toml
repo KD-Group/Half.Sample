@@ -1,0 +1,15 @@
+[package]
+name = "half-sample"
+version = "0.1.28"
+edition = "2021"
+rust-version = "1.89"
+description = "Half.Sample acquisition client with a bundled Windows x64 runtime"
+license = "MIT"
+repository = "https://github.com/KD-Group/Half.Sample"
+readme = "README.md"
+include = ["src/**", "examples/mock.rs", "tests/**", "runtime/windows-x86_64/sample.exe", "README.md", "LICENSE", "Cargo.lock", "Cargo.toml"]
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+sha2 = "0.11"
+
+[workspace]
