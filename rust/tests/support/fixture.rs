@@ -62,9 +62,8 @@ fn main() {
                     fs::write(path, "raw acquisition").unwrap();
                 }
                 mode = tokens.last().unwrap().to_owned();
-                println!(
-                    "sampling_interval = 200000.0\nsampling_length_per_sample = 201\nsampling_time = 1\nmeasuring = True"
-                );
+                let interval = if scenario == "buffered" { 0.05 } else { 200000.0 };
+                println!("sampling_interval = {interval}\nsampling_length_per_sample = 201\nsampling_time = 1\nmeasuring = True");
             }
             "to_sampling_progress" => {
                 polls += 1;
@@ -95,8 +94,9 @@ fn main() {
                     &mode
                 };
                 let sample_succeeded = scenario != "failed-acquisition";
+                let acquisition_mode = if scenario == "buffered" { "buffered_ai" } else { "instant_ai" };
                 println!(
-                    "measuring = False\nwaveform_processing_mode = \"{actual_mode}\"\nacquisition_mode = \"instant_ai\"\ndiagnostic_operation = \"{operation}\"\ndiagnostic_sampling_success = {}\ncancelled = False",
+                    "measuring = False\nwaveform_processing_mode = \"{actual_mode}\"\nacquisition_mode = \"{acquisition_mode}\"\ndiagnostic_operation = \"{operation}\"\ndiagnostic_sampling_success = {}\ncancelled = False",
                     if sample_succeeded { "True" } else { "False" }
                 );
                 if !sample_succeeded {

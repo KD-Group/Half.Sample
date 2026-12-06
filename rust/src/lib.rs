@@ -31,6 +31,7 @@ pub struct SamplerConfig {
     pub poll_interval: Duration,
     pub acquisition_margin: Duration,
     pub cancellation_timeout: Duration,
+    /// Time allowed for each raw file operation (writing the dump, then replaying it).
     pub processing_timeout: Duration,
 }
 
@@ -486,8 +487,15 @@ impl Sampler {
         let planned = params
             .acquisition_window(&response)
             .map_err(|error| SamplingError::Protocol(error.to_string()))?;
+        // to_dump stays busy until it finishes serializing the ADC readings.
+        let dump_budget = if raw.is_some() {
+            self.config.processing_timeout
+        } else {
+            Duration::ZERO
+        };
         let deadline = planned
             .checked_add(self.config.acquisition_margin)
+            .and_then(|duration| duration.checked_add(dump_budget))
             .and_then(|duration| start.checked_add(duration))
             .ok_or_else(|| {
                 SamplingError::Protocol("acquisition deadline is out of range".into())

@@ -81,8 +81,7 @@ bool RealSampler::sample_buffered(const Config::SamplingConfig& config, Result::
         if (fail(code)) return false;
     }
     controller.reset();
-    dump_origin_data(config, result);
-    return true;
+    return dump_origin_data(config, result);
 }
 
 bool RealSampler::sample_instant(const Config::SamplingConfig& config, Result::SamplingResult& result) {

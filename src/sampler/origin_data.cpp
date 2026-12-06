@@ -213,26 +213,17 @@ bool fail_dump(Result::SamplingResult& result, Error::Code code = Error::FILE_NO
     return false;
 }
 
-std::size_t buffered_capacity(const Config::SamplingConfig& config) {
+std::size_t buffered_sample_count(const Config::SamplingConfig& config) {
     if (config.sampling_length_per_sample <= 0 || config.sampling_time <= 0) return 0;
     const std::size_t per_sample = static_cast<std::size_t>(config.sampling_length_per_sample);
     const std::size_t times = static_cast<std::size_t>(config.sampling_time);
     const std::size_t limit = static_cast<std::size_t>(Constant::MaxBufferSize);
-    return times <= limit / per_sample ? per_sample * times : limit;
-}
-
-std::size_t buffered_dump_count(const Config::SamplingConfig& config) {
-    if (config.waveform_processing_mode == "independent_cycle") {
-        return buffered_capacity(config);
-    }
-    return config.sampling_length_per_sample > 0
-        ? static_cast<std::size_t>(config.sampling_length_per_sample)
-        : 0;
+    return times <= limit / per_sample ? per_sample * times : 0;
 }
 
 bool valid_dump_source(const Config::SamplingConfig& config, const Result::SamplingResult& result) {
     if (!config.is_instant()) {
-        const std::size_t count = buffered_dump_count(config);
+        const std::size_t count = buffered_sample_count(config);
         if (count == 0 || result.totalSamplingBuffer.size() < count) return false;
         for (std::size_t i = 0; i < count; ++i) {
             if (!std::isfinite(result.totalSamplingBuffer[i])) return false;
@@ -370,7 +361,8 @@ bool load_v2(std::istream& input, Config::SamplingConfig& config, Result::Sampli
         header != v2_columns) return false;
 
     Config::SamplingConfig loaded_config = config;
-    if (!loaded_config.update(waveforms, frequency, frequency, points, max_polling) ||
+    if (!loaded_config.update(waveforms, frequency, frequency, points, max_polling,
+                              config.waveform_processing_mode) ||
         !close_enough(planned_duration, loaded_config.instant_ai_planned_duration_seconds)) return false;
 
     Sampler::InstantAi::TimedReadings readings;
@@ -417,7 +409,8 @@ bool load_v1(std::istream& input, Config::SamplingConfig& config, Result::Sampli
         !parse_key_int(waveforms_line, "number_of_waveforms", waveforms) || header != v1_columns) return false;
 
     Config::SamplingConfig loaded_config = config;
-    if (!loaded_config.update(waveforms, frequency, frequency, points)) return false;
+    if (!loaded_config.update(waveforms, frequency, frequency, points, 10.0,
+                              config.waveform_processing_mode)) return false;
     std::vector<Sampler::InstantAi::TimedWaveform> loaded_waveforms(static_cast<std::size_t>(waveforms));
     std::vector<double> voltages;
     std::string row;
@@ -449,12 +442,13 @@ bool load_buffered(std::istream& input, Config::SamplingConfig& config, Result::
     if (config.sampling_length_per_sample <= 0 || config.sampling_time <= 0) return false;
     const std::size_t per_sample = static_cast<std::size_t>(config.sampling_length_per_sample);
     if (per_sample > static_cast<std::size_t>(Constant::MaxSamplingPoints)) return false;
-    const std::size_t capacity = buffered_capacity(config);
+    const std::size_t capacity = buffered_sample_count(config);
+    if (capacity == 0) return false;
     const bool independent = config.waveform_processing_mode == "independent_cycle";
     const std::size_t confirmation_points = independent
         ? static_cast<std::size_t>(std::max(32, static_cast<int>(std::llround(config.waveform_length * 0.00005))))
         : 0u;
-    const std::size_t input_limit = independent ? capacity + confirmation_points : per_sample;
+    const std::size_t input_limit = capacity + confirmation_points;
     std::vector<double> values;
     values.reserve(std::min(capacity, static_cast<std::size_t>(4096)));
     std::string token;
@@ -469,11 +463,10 @@ bool load_buffered(std::istream& input, Config::SamplingConfig& config, Result::
         values.push_back(value);
         if (!ended_by_delimiter) break;
     }
-    // Historical buffered files contain one acquisition block.  Independent-cycle
-    // files may contain every RunOnce block so replay preserves batch boundaries.
-    if (values.size() != per_sample &&
-        (!independent || (values.size() != capacity && values.size() != input_limit))) return false;
-    values.resize(capacity, 0.0);
+    // Older independent-cycle dumps may have a trailing confirmation window.
+    // A missing acquisition block cannot be reconstructed from this file.
+    if (values.size() != capacity && values.size() != input_limit) return false;
+    values.resize(capacity);
 
     config.acquisition_mode = Config::AcquisitionMode::Buffered;
     reset_loaded_result(result, config);
@@ -517,7 +510,7 @@ bool Sampler::dump_origin_data(const Config::SamplingConfig& config, Result::Sam
             output << ',' << (reading.read_success ? 1 : 0) << ',' << reading.read_error_code << '\n';
         }
     } else {
-        const std::size_t count = buffered_dump_count(config);
+        const std::size_t count = buffered_sample_count(config);
         for (std::size_t i = 0; i < count; ++i) {
             write_number(output, result.totalSamplingBuffer[i]);
             if (i + 1 < count) output << ',';

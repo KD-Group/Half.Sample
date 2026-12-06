@@ -131,6 +131,9 @@ void test_dump_format() {
         assert(result.instant_ai_readings[2].planned_seconds == std::nextafter(1.0, 2.0));
         assert(result.instant_ai_readings[2].actual_seconds == std::nextafter(2.0, 3.0));
         assert(result.instant_ai_readings[2].voltage == std::nextafter(3.0, 4.0));
+        config.waveform_processing_mode = "independent_cycle";
+        assert(Sampler::Sampler::load_origin_data(config, result));
+        assert(config.waveform_processing_mode == "independent_cycle");
     }
 
     {
@@ -172,6 +175,9 @@ void test_dump_format() {
         assert(result.instant_ai_readings.empty());
         assert(result.instant_ai_waveforms.size() == 1);
         assert(result.instant_ai_waveforms[0].size() == 1);
+        config.waveform_processing_mode = "independent_cycle";
+        assert(Sampler::Sampler::load_origin_data(config, result));
+        assert(config.waveform_processing_mode == "independent_cycle");
     }
 
     {
@@ -201,12 +207,17 @@ void test_dump_format() {
         config.sampling_time = 3;
         config.dump_file_path = fixture_path;
         Result::SamplingResult result(false);
+        result.totalSamplingBuffer = {42.0};
+        assert(!Sampler::Sampler::load_origin_data(config, result));
+        assert(result.totalSamplingBuffer == std::vector<double>{42.0});
+        assert(result.error_code == Error::INVALID_INSTANT_AI_CONFIG);
+
+        Result::SamplingResult original(false);
+        original.totalSamplingBuffer = {1, 2, 3, 11, 12, 13, 21, 22, 23};
+        assert(Sampler::Sampler::dump_origin_data(config, original));
+        assert(read_text(fixture_path) == "1,2,3,11,12,13,21,22,23");
         assert(Sampler::Sampler::load_origin_data(config, result));
-        assert(result.totalSamplingBuffer.size() == 9);
-        assert(result.totalSamplingBuffer[0] == 1.0);
-        assert(result.totalSamplingBuffer[2] == 3.0);
-        assert(result.totalSamplingBuffer[3] == 0.0);
-        assert(result.totalSamplingBuffer[8] == 0.0);
+        assert(result.totalSamplingBuffer == original.totalSamplingBuffer);
     }
 
     {
@@ -309,10 +320,8 @@ void test_dump_format() {
         config.sampling_time = 6000000;
         config.dump_file_path = fixture_path;
         Result::SamplingResult result(false);
-        assert(Sampler::Sampler::load_origin_data(config, result));
-        assert(result.totalSamplingBuffer.size() == static_cast<std::size_t>(Constant::MaxBufferSize));
-        assert(result.totalSamplingBuffer[7] == 8.0);
-        assert(result.totalSamplingBuffer.back() == 0.0);
+        assert(!Sampler::Sampler::load_origin_data(config, result));
+        assert(result.totalSamplingBuffer.empty());
     }
 
     {
@@ -516,6 +525,17 @@ void test_dump_format() {
         assert(config.update(1, 0.05, 0.1, 100, 10.0));
         config.dump_file_path = "cpp_build/no-such-directory/instant.csv";
         Result::SamplingResult result;
+        Sampler::MockSampler mock;
+        assert(!mock.sample(config, result));
+        assert(result.error_code == Error::FILE_NOT_FOUND);
+    }
+
+    {
+        Config::SamplingConfig config;
+        assert(config.update(1, 1000.0));
+        config.dump_file_path = "cpp_build/no-such-directory/buffered.csv";
+        Result::SamplingResult result(false);
+        result.totalSamplingBuffer.resize(config.sampling_length_per_sample);
         Sampler::MockSampler mock;
         assert(!mock.sample(config, result));
         assert(result.error_code == Error::FILE_NOT_FOUND);

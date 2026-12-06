@@ -161,6 +161,23 @@ fn reads_measured_wave_and_fit_from_one_persistent_real_session() {
 }
 
 #[test]
+fn raw_dump_has_a_file_processing_budget_before_replay() {
+    let mut test = TestSampler::configured("buffered", |config| {
+        config.acquisition_margin = Duration::from_millis(75);
+        config.poll_interval = Duration::from_millis(200);
+        config.processing_timeout = Duration::from_secs(2);
+    });
+    let mut params = SamplingParams::new(10.0, 8);
+    let error = test.sampler.measure(&params, |_| {}, || false).unwrap_err();
+    assert!(matches!(error, SamplingError::Timeout(_)));
+
+    params.save_raw = true;
+    let measured = test.sampler.measure(&params, |_| {}, || false).unwrap();
+    assert!(measured.raw.unwrap().path().is_file());
+    assert!(test.commands().contains("to_process "));
+}
+
+#[test]
 fn replays_raw_file_after_acquisition_and_keeps_it_until_owner_drops() {
     let mut test = TestSampler::new("raw");
     let mut params = SamplingParams::new(0.05, 1);

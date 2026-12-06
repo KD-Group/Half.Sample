@@ -112,6 +112,11 @@ Instant AI 错误不会自动回退到 Buffered AI。原始数据回放显式兼
 Instant AI V1 和无标记 Buffered 三种格式；V2 保留计划/实际时间、读取成功状态和原生
 错误码。Instant AI 采集仅支持 legacy 驱动。
 
+`to_process <文件> [处理模式]` 使用请求的处理模式回放 Instant AI V1/V2 文件。
+省略处理模式时使用 `threshold_accumulation`。Buffered TXT 按采集顺序保存各批次
+的电压值，回放数量必须覆盖配置的全部批次。旧版本仅保存首批的跨批文件在该配置下
+会返回配置错误。旧独立周期文件附加的确认窗口仍可读取。
+
 ## Legacy Instant AI 轮询验证
 
 `instant-ai-polling` 只在 Legacy 版本中实现。它连续调用

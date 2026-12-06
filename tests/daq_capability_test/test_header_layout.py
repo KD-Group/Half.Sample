@@ -273,14 +273,14 @@ class HeaderLayoutTest(unittest.TestCase):
         self.assertNotIn("single_ch0", smoke)
         self.assertNotIn("single_ch1", smoke)
 
-    def test_real_sampler_preserves_buffered_dump_return_semantics(self):
+    def test_real_sampler_propagates_buffered_dump_failure(self):
         source = compact_cpp(
             (REPO_ROOT / "src/sampler/real_sampler.cpp").read_text(encoding="utf-8")
         )
         buffered = source.split("boolRealSampler::sample_buffered", 1)[1].split(
             "boolRealSampler::sample_instant", 1
         )[0]
-        self.assertIn("dump_origin_data(config,result);returntrue;", buffered)
+        self.assertIn("returndump_origin_data(config,result);", buffered)
 
     def test_real_sampler_delegates_to_platform_independent_acquisition_loop(self):
         source = compact_cpp(

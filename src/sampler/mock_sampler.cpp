@@ -124,9 +124,7 @@ bool MockSampler::sample(const Config::SamplingConfig& config, Result::SamplingR
         buffer[i] += shift_amplitude;
     }
 
-    dump_origin_data(config, result);
-
-    return true;
+    return dump_origin_data(config, result);
 }
 
 double MockSampler::get_value(const std::string& key) {
