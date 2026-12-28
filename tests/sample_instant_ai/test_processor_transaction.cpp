@@ -87,6 +87,36 @@ void assert_non_finite_estimate_is_rejected(double Estimate::EstimatedResult::* 
 } // namespace
 
 void test_processor_transaction() {
+    // Blocking between two RunOnce calls breaks both phase and baseline.
+    Config::SamplingConfig split;
+    split.emitting_frequency = 0.5;
+    split.number_of_waveforms = 1;
+    split.valid_length = 400;
+    split.sampling_length_per_sample = 1000;
+    split.waveform_processing_mode = "threshold_accumulation";
+    Result::SamplingResult blocks(false);
+    blocks.maximum = 1;
+    blocks.minimum = 0;
+    blocks.resultWave.resize(400);
+    blocks.totalSamplingBuffer.assign(2000, 0.0);
+    for (int i = 900; i < 1300; ++i) blocks.totalSamplingBuffer[i] = 1.0;
+    assert(!Commander::Processor::summation(split, blocks));
+    assert(blocks.charges.empty());
+
+    ChargeTrace a, b;
+    for (int i = 0; i < 50; ++i) {
+        a.time_us.push_back(i * 1e5);
+        a.voltage.push_back(.15 - .03 * std::exp(-i / 5.0));
+        if (i % 2) continue;
+        b.time_us.push_back(i * 1e5);
+        b.voltage.push_back(.13 - .01 * std::exp(-i / 5.0));
+    }
+    Estimate::EstimatedResult shared;
+    assert(Estimate::fit_charge({a, b}, shared));
+    assert(std::abs(shared.b - .14) < 1e-6 && std::abs(shared.tau - 500000) < 1);
+    for (auto& y : b.voltage) y = .26 - y;
+    assert(!Estimate::fit_charge({a, b}, shared));
+
     assert(Error::to_string(Error::SAMPLING_RESULT_NOT_FINITE) == "sampling_result_not_finite");
     assert(Error::category(Error::SAMPLING_RESULT_NOT_FINITE) == "state");
     assert(Error::retryable(Error::SAMPLING_RESULT_NOT_FINITE));

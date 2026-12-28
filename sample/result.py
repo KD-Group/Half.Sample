@@ -105,6 +105,7 @@ class Result:
         self.instant_ai_interpolated_bins = 0
         self.wave = []
         self.time_line = []
+        self.wave_time_us = []
         self.estimate = []
 
         self.tau = 0.0
@@ -141,7 +142,7 @@ class Result:
         self.corrected_carrier = 0.0
 
     def process(self):
-        self.time_line = [self.wave_interval * i for i in range(len(self.wave))]
+        self.time_line = self.wave_time_us or [self.wave_interval * i for i in range(len(self.wave))]
 
         if self.success:
             tau, w, b = self.tau, self.w, self.b

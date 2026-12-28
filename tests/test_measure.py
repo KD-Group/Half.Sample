@@ -786,6 +786,9 @@ class SamplerProtocolIntegrationTest(unittest.TestCase):
 class MyTestCase(unittest.TestCase):
     def setUp(self):
         sampler.set_sampler(sampler_name="mock_sampler")
+        # These tests exercise scheduling/replay. A 100 us transient sampled
+        # every 100-200 ms contains no measurable exponential decay.
+        sampler.set_sampler_value("mock_tau", 500000)
         sampler.set_sampler_value("mock_phase_offset", 0)
         sampler.set_sampler_value("mock_missing_bin_start", 0)
         sampler.set_sampler_value("mock_missing_bin_count", 0)
@@ -1023,7 +1026,6 @@ class MyTestCase(unittest.TestCase):
         self.assertEqual(sampler.get_sampler_value("mock_missing_bin_count").mock_missing_bin_count, 2)
 
     def test_legacy_two_option_measure_protocol_defaults_max_polling(self):
-        sampler.set_sampler(sampler_name="mock_sampler")
         sampler.set_sampler_value("mock_noise", 0)
         sampler.communicate("to_measure 1 0.1 False 0.1 100")
         while sampler.is_measuring:
@@ -1054,7 +1056,6 @@ class MyTestCase(unittest.TestCase):
         # self.assertTrue(2.3 < result.wave[0] < 2.7)
 
     def test_instant_ai_mock_uses_requested_waveform_count(self):
-        sampler.set_sampler(sampler_name="mock_sampler")
         sampler.set_sampler_value("mock_noise", 0)
         sampler.set_sampler_value("mock_phase_offset", 0.49)
         sampler.measure(
@@ -1078,7 +1079,6 @@ class MyTestCase(unittest.TestCase):
         self.assertAlmostEqual(result.wave_interval, 200000.0)
 
     def test_instant_ai_continuous_mock_handles_waveform_counts_and_phase_offsets(self):
-        sampler.set_sampler(sampler_name="mock_sampler")
         sampler.set_sampler_value("mock_noise", 0)
         sampler.set_sampler_value("mock_missing_bin_count", 0)
         for waveform_count, phase_offset in ((1, 0.0), (3, 0.23)):
@@ -1097,7 +1097,6 @@ class MyTestCase(unittest.TestCase):
                 self.assertAlmostEqual(result.wave_interval, 200000.0)
 
     def test_instant_ai_continuous_mock_interpolates_at_most_two_missing_bins(self):
-        sampler.set_sampler(sampler_name="mock_sampler")
         sampler.set_sampler_value("mock_noise", 0)
         sampler.set_sampler_value("mock_phase_offset", 0.49)
         sampler.set_sampler_value("mock_missing_bin_start", 20)
@@ -1128,7 +1127,6 @@ class MyTestCase(unittest.TestCase):
         self.assertEqual(result.wave, [])
 
     def test_instant_ai_continuous_mock_preserves_terminal_edge_when_bin_zero_is_missing(self):
-        sampler.set_sampler(sampler_name="mock_sampler")
         sampler.set_sampler_value("mock_noise", 0)
         sampler.set_sampler_value("mock_phase_offset", 0)
         sampler.set_sampler_value("mock_missing_bin_start", 0)
@@ -1255,6 +1253,7 @@ class MyTestCase(unittest.TestCase):
             self.assertEqual(failed.wave_interval, 0.0)
 
     def test_unmarked_buffered_dump_remains_replayable(self):
+        sampler.set_sampler_value("mock_tau", 100)
         sampler.set_sampler_value("mock_noise", 0)
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / "cpp_build") as directory:
             dump_path = Path(directory) / "buffered.csv"

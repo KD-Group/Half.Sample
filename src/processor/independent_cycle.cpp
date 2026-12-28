@@ -109,6 +109,32 @@ ConfirmedEdges find_confirmed_edges(const std::vector<double>& samples,
 
 } // namespace
 
+ChargeTrace buffered_charge(const std::vector<double>& samples, std::size_t begin,
+                            std::size_t end, double interval_us, std::size_t block_begin, std::size_t rise,
+                            double lower_bound) {
+    ChargeTrace trace;
+    if (end <= begin || end > samples.size()) return trace;
+    // Walk past a gradual transition, using only whole pre-edge windows
+    // in this acquisition. A constant offset would bias b but not tau.
+    const std::size_t window = Constant::CroppedLength / 2;
+    double baseline, earlier;
+    do {
+        if (rise < block_begin + 2 * window) return trace;
+        baseline = mean_window(samples, rise - 2 * window, rise - window);
+        rise -= window;
+        if (rise < block_begin + 2 * window) break;
+        earlier = mean_window(samples, rise - 2 * window, rise - window);
+    } while (baseline > lower_bound && earlier < baseline);
+    // Constant-width boxcar averaging preserves an exponential's tau and plateau.
+    // Never merge a partial bin across the falling edge.
+    const std::size_t width = (end - begin - 1) / Constant::MaxAverageSize + 1;
+    for (std::size_t i = begin; i + width <= end; i += width) {
+        trace.time_us.push_back((i - begin) * interval_us);
+        trace.voltage.push_back(mean_window(samples, i, i + width) - baseline);
+    }
+    return trace;
+}
+
 IndependentCycleResult extract_independent_cycles(const std::vector<double>& samples,
                                                   int sampling_frequency,
                                                   double emitting_frequency,
@@ -264,6 +290,12 @@ IndependentCycleResult extract_independent_cycles(const std::vector<double>& sam
         }
 
         result.cycles.emplace_back(std::move(cycle));
+        if (emitting_frequency < Constant::HighSpeedSamplingThreshold) {
+            // Confirmed edges point to the beginning of a majority window.
+            // Start after its end, and stop before the falling window starts.
+            result.charges.push_back(buffered_charge(samples, anchor + confirmation_points,
+                edges.falling[falling_index], 1e6 / sampling_frequency, begin, anchor, lower_bound));
+        }
         result.cycle_vmaxs.push_back(cycle_vmax);
         result.cycle_vmins.push_back(cycle_vmin);
         result.cycle_vpps.push_back(cycle_vpp);

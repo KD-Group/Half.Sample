@@ -239,7 +239,7 @@ bool fill_continuous_cycle(const TimedReadings& readings, double start, double e
 } // namespace
 
 ReconstructionResult reconstruct_continuous(const TimedReadings& input, int requested_waveforms,
-                                            double emitting_frequency, int target_points) {
+                                            double emitting_frequency, int target_points, bool timed_fit) {
     ReconstructionResult result;
     if (requested_waveforms <= 0 || target_points < 20 || !std::isfinite(emitting_frequency) ||
         emitting_frequency <= 0.0) {
@@ -285,8 +285,11 @@ ReconstructionResult reconstruct_continuous(const TimedReadings& input, int requ
     const double upper = minimum + span * Constant::UpperBound;
     std::vector<double> edges;
     bool armed = false;
-    for (const TimedReading& reading : readings) {
+    for (std::size_t i = 0; i < readings.size(); ++i) {
+        const auto& reading = readings[i];
         if (reading.voltage <= lower) {
+            if (timed_fit && i && i + 1 < readings.size() &&
+                readings[i - 1].voltage >= upper && readings[i + 1].voltage >= upper) continue;
             armed = true;
         } else if (armed && reading.voltage >= upper) {
             edges.push_back(reading.actual_seconds);
@@ -365,7 +368,44 @@ ReconstructionResult reconstruct_continuous(const TimedReadings& input, int requ
             result.averaged_half_wave.clear();
             return result;
         }
+        // Keep actual samples separate from phase bins. A delayed next rise
+        // must never move a discharge reading into the fit.
+        const double rise = edges[static_cast<std::size_t>(selected_edges[cycle])];
+        const double next = edges[static_cast<std::size_t>(selected_edges[cycle + 1])];
+        auto first = std::lower_bound(readings.begin(), readings.end(), rise,
+            [](const TimedReading& r, double t) { return r.actual_seconds < t; });
         const int baseline_points = std::min(10, std::max(5, target_points / 10));
+        double pre = 0;
+        int used = 0;
+        for (auto it = first; it != readings.begin() && used < baseline_points;) {
+            --it;
+            if (it->voltage >= upper || rise - it->actual_seconds > theoretical_period * 0.25) break;
+            if (it->voltage > lower) continue;  // between thresholds: not the low level
+            pre += it->voltage;
+            ++used;
+        }
+        ChargeTrace trace;
+        if (used) {
+            pre /= used;
+            std::size_t duplicates = 0;
+            for (auto it = first; it != readings.end() && it->actual_seconds < next; ++it) {
+                if (it->voltage < upper) {
+                    auto after = it + 1;
+                    if (after != readings.end() && after->actual_seconds < next && after->voltage >= upper)
+                        continue; // isolated dip: exclude it, do not interpolate
+                    break;
+                }
+                const double t = (it->actual_seconds - rise) * 1e6;
+                if (!trace.time_us.empty() && t == trace.time_us.back()) {
+                    trace.voltage.back() += (it->voltage - pre - trace.voltage.back()) / ++duplicates;
+                    continue;
+                }
+                duplicates = 1;
+                trace.time_us.push_back(t);
+                trace.voltage.push_back(it->voltage - pre);
+            }
+        }
+        result.charges.push_back(std::move(trace));
         double baseline = 0.0;
         for (int i = 0; i < baseline_points; ++i) {
             baseline += bins[static_cast<std::size_t>(target_points - 1 - i)];

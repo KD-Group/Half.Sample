@@ -20,7 +20,13 @@
 
 namespace {
 
+// A diagnostic query must describe the failed file, but the next untagged
+// input must still use the last accepted configuration.
+Config::SamplingConfig failed_file_config;
+bool has_failed_file_config = false;
+
 struct InstantOptions {
+    bool motion_risk = false;
     double threshold = 0.0;
     int target_points = 100;
     double max_reliable_polling_hz = 10.0;
@@ -57,6 +63,11 @@ bool parse_instant_options(const std::string& line_tail, InstantOptions& instant
     if (!(options >> instant_options.waveform_processing_mode)) {
         return false;
     }
+    std::string purpose;
+    if (options >> purpose) {
+        if (purpose != "motion_risk") return false;
+        instant_options.motion_risk = true;
+    }
     options >> std::ws;
     return options.eof();
 }
@@ -64,6 +75,7 @@ bool parse_instant_options(const std::string& line_tail, InstantOptions& instant
 void publish_process_result(Result::SamplingResult& destination, Result::SamplingResult& source) {
     destination.totalSamplingBuffer = std::move(source.totalSamplingBuffer);
     destination.resultWave = std::move(source.resultWave);
+    destination.charges = std::move(source.charges);
     destination.instant_ai_waveforms = std::move(source.instant_ai_waveforms);
     destination.instant_ai_readings = std::move(source.instant_ai_readings);
     destination.instant_ai_format_version = source.instant_ai_format_version;
@@ -303,6 +315,17 @@ void emit_query_result(const Config::SamplingConfig& config,
     Base::variable(cycle_vpp);
     Base::variable(cycle_vtop);
     Base::variable(cycle_vbase);
+    const bool has_charge = (success || result.error_code == Error::FIT_NOT_IDENTIFIABLE) &&
+        result.estimate.y && !result.estimate.time_us.empty();
+    if (has_charge) {
+        printf("wave_time_us = [");
+        for (double t : result.estimate.time_us) printf("%.9f,", t);
+        printf("]\n");
+        if (success) {
+            const double fit_v_inf = result.estimate.b;
+            Base::variable(fit_v_inf);
+        }
+    }
 
     if (success) {
         double maximum = result.maximum;
@@ -330,15 +353,15 @@ void emit_query_result(const Config::SamplingConfig& config,
     } else {
         std::string message = Error::to_string(result.error_code);
         Base::variable(message);
-        const double wave_interval = 0.0;
+        const double wave_interval = has_charge ? result.estimate.interval : 0.0;
         Base::variable(wave_interval);
     }
 
     printf("wave = [");
-    if (success && result.estimate.y) {
+    if ((success || has_charge) && result.estimate.y) {
         const auto& values = *result.estimate.y;
         for (double value : values) {
-            printf("%.3f,", value);
+            printf(has_charge ? "%.9f," : "%.3f,", value);
         }
     }
     printf("]\n");
@@ -413,6 +436,7 @@ void async_measure(const std::string& dump_file_path) {
 
     Config::SamplingConfig requested_config = Global::config;
     requested_config.auto_mode = (mode == "True");
+    requested_config.motion_risk = instant_options.motion_risk;
     requested_config.dump_file_path = dump_file_path;
     if (!requested_config.update(number_of_waveforms, emitting_frequency, instant_options.threshold,
                                  instant_options.target_points, instant_options.max_reliable_polling_hz,
@@ -455,7 +479,7 @@ void async_measure(const std::string& dump_file_path) {
 
 void to_query() {
     bool measuring = Global::result.measuring.load(std::memory_order_acquire);
-    emit_query_result(Global::config, Global::result, measuring);
+    emit_query_result(has_failed_file_config ? failed_file_config : Global::config, Global::result, measuring);
 }
 
 void to_measure() {
@@ -465,6 +489,8 @@ void to_measure() {
 void is_measuring() {
     bool measuring = Global::result.measuring.load(std::memory_order_acquire);
     Base::variable(measuring);
+    const bool supports_motion_risk = true;
+    Base::variable(supports_motion_risk);
 }
 
 void to_config() {
@@ -489,6 +515,7 @@ void to_config() {
 
     Config::SamplingConfig requested_config = Global::config;
     requested_config.auto_mode = (mode == "True");
+    requested_config.motion_risk = instant_options.motion_risk;
     if (!requested_config.update(number_of_waveforms, emitting_frequency, instant_options.threshold,
                                  instant_options.target_points, instant_options.max_reliable_polling_hz,
                                  instant_options.waveform_processing_mode)) {
@@ -549,6 +576,15 @@ void to_process() {
     Config::SamplingConfig pending_config = Global::config;
     pending_config.dump_file_path = dump_file_path;
     pending_config.waveform_processing_mode = processing_mode;
+    std::string purpose, extra;
+    pending_config.motion_risk = false;
+    if (mode_options >> purpose) {
+        if (purpose != "motion_risk" || mode_options >> extra) {
+            Base::error(Error::INVALID_INSTANT_AI_CONFIG);
+            return;
+        }
+        pending_config.motion_risk = true;
+    }
     Result::SamplingResult pending_result(false);
     bool success = Sampler::Sampler::load_origin_data(pending_config, pending_result);
     do {
@@ -575,15 +611,24 @@ void to_process() {
     } while (false);
 
     pending_result.success = success;
+    has_failed_file_config = false;
     if (success) {
         Global::config = pending_config;
         publish_process_result(Global::result, pending_result);
+    } else if (pending_result.error_code == Error::FIT_NOT_IDENTIFIABLE &&
+               !pending_result.estimate.time_us.empty()) {
+        failed_file_config = pending_config;
+        has_failed_file_config = true;
+        publish_process_result(Global::result, pending_result);
     } else {
+        Global::result.estimate.time_us.clear();
         publish_process_failure(pending_result.error_code, &pending_result);
     }
 }
 
 void clear_measure_data() {
+    has_failed_file_config = false;
+    Global::result.charges.clear();
     Global::result.success = false;
     Global::result.instant_ai_waveforms.clear();
     Global::result.instant_ai_readings.clear();

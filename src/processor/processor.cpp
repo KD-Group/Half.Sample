@@ -51,6 +51,19 @@ double mean_first(const std::vector<double>& values, int count) {
            static_cast<double>(count);
 }
 
+// The low threshold can be several samples after the falling transition.
+// Remove a terminal decline, not an isolated outlier in the charge.
+void trim_discharge(ChargeTrace& trace, double span) {
+    const auto& y = trace.voltage;
+    if (y.size() < 3) return;
+    std::size_t start = y.size() - 1;
+    while (start && y[start - 1] > y[start]) --start;
+    if (y[start] - y.back() > Constant::RapidDeclinePercentage * span) {
+        trace.voltage.resize(start + 1);
+        trace.time_us.resize(start + 1);
+    }
+}
+
 } // namespace
 
 bool validate_finite_result(const Config::SamplingConfig& config, Result::SamplingResult& result) {
@@ -163,10 +176,12 @@ bool align(const Config::SamplingConfig& config, Result::SamplingResult& result)
          */
 bool summation(const Config::SamplingConfig& config, Result::SamplingResult& result) {
     if (config.is_instant()) {
-        const auto reconstructed = result.instant_ai_format_version >= 2
+        auto reconstructed = result.instant_ai_format_version >= 2
                                        ? Sampler::InstantAi::reconstruct_continuous(
                                              result.instant_ai_readings, config.number_of_waveforms,
-                                             config.emitting_frequency, config.instant_ai_target_points_per_waveform)
+                                             config.emitting_frequency, config.instant_ai_target_points_per_waveform,
+                                             !config.auto_mode && !config.motion_risk &&
+                                             config.emitting_frequency < Constant::HighSpeedSamplingThreshold)
                                        : Sampler::InstantAi::reconstruct_legacy_waveforms(
                                              result.instant_ai_waveforms, config.number_of_waveforms,
                                              config.emitting_frequency, config.instant_ai_target_points_per_waveform);
@@ -191,6 +206,7 @@ bool summation(const Config::SamplingConfig& config, Result::SamplingResult& res
         result.instant_ai_late_reads = reconstructed.late_reads;
         result.instant_ai_interpolated_bins = reconstructed.interpolated_bins;
         result.resultWave = reconstructed.averaged_half_wave;
+        result.charges = std::move(reconstructed.charges);
         return true;
     }
 
@@ -223,6 +239,8 @@ bool summation(const Config::SamplingConfig& config, Result::SamplingResult& res
             result.rejected_baseline_cycles += independent.rejected_baseline_cycles;
             result.rejected_shape_cycles += independent.rejected_shape_cycles;
             result.independent_batches += 1;
+            result.charges.insert(result.charges.end(), std::make_move_iterator(independent.charges.begin()),
+                                  std::make_move_iterator(independent.charges.end()));
             result.independent_cycle_accumulator.insert(
                 result.independent_cycle_accumulator.end(),
                 std::make_move_iterator(independent.cycles.begin()),
@@ -298,12 +316,25 @@ bool summation(const Config::SamplingConfig& config, Result::SamplingResult& res
 
     int copy_times = 0;
     bool under_lower_bound = false;
+    const bool timed = config.emitting_frequency < Constant::HighSpeedSamplingThreshold &&
+                       !config.auto_mode && !config.motion_risk;
+    const std::size_t block = config.sampling_length_per_sample > 0
+        ? static_cast<std::size_t>(config.sampling_length_per_sample) : result.totalSamplingBuffer.size();
     for (int i = Constant::CroppedLength; i < result.totalSamplingBuffer.size(); i++) {
+        const std::size_t offset = static_cast<std::size_t>(i) % block;
+        if (timed && offset < Constant::CroppedLength) {
+            under_lower_bound = false; // independent acquisition, unknown gap and phase
+            continue;
+        }
         const double& value = result.totalSamplingBuffer[i];
 
         if (under_lower_bound) {
             if (value >= current_upper_bound) {
                 under_lower_bound = false;
+                if (timed && offset + config.valid_length > block) {
+                    i += static_cast<int>(block - offset) - 1;
+                    continue;
+                }
 
                 for (int j = 0; j < Constant::CroppedLength / 2; j++) {
                     base_sum += result.totalSamplingBuffer[i - Constant::CroppedLength + j];
@@ -311,10 +342,24 @@ bool summation(const Config::SamplingConfig& config, Result::SamplingResult& res
                 }
 
                 if (i + config.valid_length < result.totalSamplingBuffer.size()) {
+                    if (timed) {
+                        const auto& samples = result.totalSamplingBuffer;
+                        const std::size_t start = static_cast<std::size_t>(i);
+                        std::size_t end = start;
+                        const auto stop = start + config.valid_length;
+                        while (end < stop) {
+                            if (samples[end] < current_upper_bound &&
+                                (end + 1 == stop || samples[end + 1] < current_upper_bound)) break;
+                            ++end;
+                        }
+                        result.charges.push_back(buffered_charge(samples, start, end, config.sampling_interval,
+                                                                start - offset, start, current_lower_bound));
+                    }
                     for (int j = 0; j < config.valid_length; j++) {
                         result.resultWave[j] += result.totalSamplingBuffer[i++];
                     }
                     copy_times++;
+                    if (timed && copy_times == config.number_of_waveforms) break;
                 }
             }
         } else if (value <= current_lower_bound) {
@@ -322,7 +367,7 @@ bool summation(const Config::SamplingConfig& config, Result::SamplingResult& res
         }
     }
 
-    if (copy_times == 0) {
+    if (copy_times == 0 || (timed && copy_times < config.number_of_waveforms)) {
         result.error_code = Error::WAVE_NOT_FOUND;
         return false;
     }
@@ -407,6 +452,51 @@ Waveform average(const Config::SamplingConfig& config, Result::SamplingResult& r
 }
 
 bool estimate(const Config::SamplingConfig& config, Result::SamplingResult& result) {
+    if (!config.auto_mode && !config.motion_risk && !result.charges.empty() &&
+        config.emitting_frequency < Constant::HighSpeedSamplingThreshold) {
+        for (auto& trace : result.charges)
+            trim_discharge(trace, result.maximum - result.minimum);
+        const bool valid = Estimate::fit_charge(result.charges, result.estimate);
+        const auto& first = result.charges.front();
+        // A single cycle can be plotted at its real, possibly nonuniform times.
+        // For multiple cycles, average for display only on the first time grid.
+        result.estimate.y.reset(new Vector());
+        result.estimate.interval = first.time_us.size() > 1 ? first.time_us[1] : config.sampling_interval;
+        for (double t : first.time_us) {
+            double sum = 0;
+            bool covered = true;
+            for (const auto& trace : result.charges) {
+                const auto& times = trace.time_us;
+                auto it = std::lower_bound(times.begin(), times.end(), t);
+                if (it == times.end() && !times.empty() && t - times.back() < 1e-6) {
+                    // Identical nominal sample times can differ by roundoff
+                    // after subtracting two large absolute timestamps (us).
+                    sum += trace.voltage.back();
+                    continue;
+                }
+                if (it == times.end()) {
+                    covered = false;
+                    break;
+                }
+                std::size_t i = it - times.begin();
+                double y = trace.voltage[i];
+                if (i && *it > t) {
+                    y += (trace.voltage[i - 1] - y) * (*it - t) / (*it - times[i - 1]);
+                }
+                sum += y;
+            }
+            if (!covered) break;
+            result.estimate.y->push_back(sum / result.charges.size());
+            result.estimate.time_us.push_back(t);
+        }
+        if (!valid) {
+            result.error_code = Error::FIT_NOT_IDENTIFIABLE;
+            return false;
+        }
+        // Preserve the measured amplitude from align/summation. The fitted
+        // asymptote is published separately as fit_v_inf.
+        return true;
+    }
     if (config.auto_mode) {
         std::map<double, Estimate::EstimatedResult> results;
 

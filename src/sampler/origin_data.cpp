@@ -135,6 +135,7 @@ void set_load_error(Result::SamplingResult& result, Error::Code code = Error::IN
 }
 
 void reset_loaded_result(Result::SamplingResult& result, const Config::SamplingConfig& config) {
+    result.charges.clear();
     result.instant_ai_waveforms.clear();
     result.instant_ai_readings.clear();
     result.instant_ai_format_version = 0;

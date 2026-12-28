@@ -4,6 +4,7 @@
 #include <vector>
 #include <cmath>
 #include <limits>
+#include "../types.hpp"
 
 namespace Sampler {
 namespace InstantAi {
@@ -54,6 +55,7 @@ struct ReconstructionResult {
     bool success = false;
     ReconstructionStatus status = ReconstructionStatus::AlignmentFailed;
     std::vector<double> averaged_half_wave;
+    std::vector<ChargeTrace> charges;
     int complete_waveforms = 0;
     int interpolated_bins = 0;
     int late_reads = 0;
@@ -66,7 +68,7 @@ ContinuousSchedule build_continuous_schedule(double emitting_frequency, int requ
 ReadTiming evaluate_read_timing(double planned_seconds, double started_seconds, double completed_seconds,
                                double previous_planned_seconds, double deadline_seconds);
 ReconstructionResult reconstruct_continuous(const TimedReadings& readings, int requested_waveforms,
-                                            double emitting_frequency, int target_points);
+                                            double emitting_frequency, int target_points, bool timed_fit = false);
 ReconstructionResult reconstruct_legacy_waveforms(const std::vector<TimedWaveform>& waveforms,
                                                   int requested_waveforms, double emitting_frequency,
                                                   int target_points);

@@ -74,6 +74,7 @@ struct SamplingResult {
     SamplingProgress progress;
     std::vector<double> totalSamplingBuffer;
     std::vector<double> resultWave;
+    std::vector<ChargeTrace> charges;
     std::vector<Sampler::InstantAi::TimedWaveform> instant_ai_waveforms;
     Sampler::InstantAi::TimedReadings instant_ai_readings;
     int instant_ai_format_version{};

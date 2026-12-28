@@ -1,9 +1,113 @@
 #include <cmath>
+#include <algorithm>
+#include <limits>
 #include <Eigen/Dense>
 #include "estimate.hpp"
 #include "../constant.hpp"
 
 namespace Estimate {
+
+namespace {
+
+// Eliminate the linear coefficients separately for each measured charge.
+// Equal weight per cycle, regardless of polling jitter or duty cycle.
+bool evaluate_charge(const std::vector<ChargeTrace>& traces, double tau, EstimatedResult& fit,
+                     bool check_direction = false) {
+    fit = EstimatedResult();
+    fit.tau = tau;
+    for (const auto& trace : traces) {
+        const std::size_t count = trace.time_us.size();
+        double mx = 0, my = 0, xx = 0, xy = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            const double x = std::exp(-trace.time_us[i] / tau);
+            const double dx = x - mx, dy = trace.voltage[i] - my;
+            mx += dx / (i + 1);
+            my += dy / (i + 1);
+            xx += dx * (x - mx);
+            xy += dx * (trace.voltage[i] - my);
+        }
+        if (!(xx > 0)) return false;
+        const double w = xy / xx;
+        const double b = my - w * mx;
+        if (check_direction && (!(w < 0) || !(b > 0))) return false;
+        double sse = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            const double residual = trace.voltage[i] - b - w * std::exp(-trace.time_us[i] / tau);
+            sse += residual * residual;
+        }
+        fit.loss += sse / count;
+        fit.w += w;
+        fit.b += b;
+    }
+    fit.loss /= traces.size();
+    fit.w /= traces.size();
+    fit.b /= traces.size();
+    return std::isfinite(fit.loss) && std::isfinite(fit.b) && std::isfinite(fit.w);
+}
+
+} // namespace
+
+bool fit_charge(const std::vector<ChargeTrace>& traces, EstimatedResult& result) {
+    if (traces.empty()) return false;
+    double span = std::numeric_limits<double>::infinity();
+    double spacing = span;
+    for (const auto& trace : traces) {
+        const auto& t = trace.time_us;
+        if (t.size() < 3 || t.size() != trace.voltage.size() || t.front() != 0) return false;
+        // Two distinct levels (including a delayed single step) have no
+        // observed intermediate voltage from which to estimate curvature.
+        const auto& y = trace.voltage;
+        const auto limits = std::minmax_element(y.begin(), y.end());
+        const double eps = 64 * std::numeric_limits<double>::epsilon() *
+                           std::max({1.0, std::abs(*limits.first), std::abs(*limits.second)});
+        if (std::none_of(y.begin(), y.end(), [&](double v) {
+            return v > *limits.first + eps && v < *limits.second - eps;
+        })) return false;
+        for (std::size_t i = 1; i < t.size(); ++i) {
+            if (!std::isfinite(t[i]) || t[i] <= t[i - 1]) return false;
+            spacing = std::min(spacing, t[i] - t[i - 1]);
+        }
+        span = std::min(span, t.back());
+    }
+
+    // The old 5% evolution check gives a span-dependent *search* limit,
+    // not a fixed 198 ms cutoff. Do not accept either constrained optimum.
+    const double lo = std::log(std::max(Constant::MinTauValue / 10, spacing / 32.0));
+    const double hi = std::log(span / -std::log1p(-0.05));
+    if (!(hi > lo)) return false;
+    auto objective = [&](double log_tau) {
+        EstimatedResult trial;
+        return evaluate_charge(traces, std::exp(log_tau), trial)
+                   ? trial.loss : std::numeric_limits<double>::infinity();
+    };
+    // Bracket the best basin on a log grid before local refinement.
+    const int cells = 48;
+    const double step = (hi - lo) / cells;
+    int best = 0;
+    double loss = objective(lo);
+    for (int i = 1; i <= cells; ++i) {
+        double candidate = objective(lo + step * i);
+        if (candidate < loss) {
+            best = i;
+            loss = candidate;
+        }
+    }
+    double left = lo + step * std::max(0, best - 1);
+    double right = lo + step * std::min(cells, best + 1);
+    while (right - left > 1e-9) {
+        const double a = (2 * left + right) / 3, b = (left + 2 * right) / 3;
+        if (objective(a) < objective(b)) right = b;
+        else left = a;
+    }
+    const double minimum = (left + right) / 2;
+    EstimatedResult fit;
+    if (minimum <= lo + 1e-8 || minimum >= hi - 1e-8 ||
+        !evaluate_charge(traces, std::exp(minimum), fit, true) ||
+        !(fit.loss < objective(lo) && fit.loss < objective(hi))) return false;
+    result = fit;
+    return true;
+}
+
 
 EstimatedResult::EstimatedResult(const Waveform& wave, double tau) : tau(tau), y(wave.values), interval(wave.interval) {
     calculate_para();

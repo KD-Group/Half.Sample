@@ -32,7 +32,8 @@ struct SamplingConfig {
     int valid_length;               // 有效的波形点数(仅包含上升沿部分)
     int number_of_waveforms;        // 波形平均次数
 
-    bool auto_mode;
+    bool auto_mode = false;
+    bool motion_risk = false;
 
     std::string waveform_processing_mode = "threshold_accumulation";
 

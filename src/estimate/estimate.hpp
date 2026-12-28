@@ -11,6 +11,7 @@ struct EstimatedResult {
     double loss{};
     double interval{};
     VectorPtr y;
+    Vector time_us;
 
     EstimatedResult() = default;
 
@@ -24,6 +25,8 @@ struct EstimatedResult {
 };
 
 EstimatedResult one_third_search(const Waveform& wave);
+
+bool fit_charge(const std::vector<ChargeTrace>& traces, EstimatedResult& result);
 
 EstimatedResult one_third_search_inner(const Waveform& wave);
 

@@ -37,6 +37,11 @@ def _is_source_checkout():
 
 class Sampler:
     @property
+    def supports_motion_risk(self):
+        # The working directory can override the bundled executable.
+        return getattr(self.communicate("is_measuring"), "supports_motion_risk", False) is True
+
+    @property
     def execution_path(self) -> str:
         # keep the historical current-working-directory override first
         execution_path = _existing_file('sample.exe')
@@ -108,10 +113,10 @@ class Sampler:
                     field: type(value) for field, value in result.__dict__.items() if not field.startswith("_")
                 }
                 assignments = parse_assignments(lines, known_types=known_types)
-                if "wave" in assignments:
-                    for value in assignments["wave"]:
+                for name in ("wave", "wave_time_us"):
+                    for value in assignments.get(name, []):
                         if type(value) is not float:
-                            raise ProtocolError("unexpected field type", lines, field_name="wave")
+                            raise ProtocolError("unexpected field type", lines, field_name=name)
                 for field, value in assignments.items():
                     setattr(result, field, value)
                 result._v_inf_reported = "v_inf" in assignments
@@ -135,36 +140,42 @@ class Sampler:
                 instant_ai_frequency_threshold: float = 0.0,
                 instant_ai_target_points_per_waveform: int = 100,
                 instant_ai_max_reliable_polling_hz: float = 10.0,
-                waveform_processing_mode: str = "threshold_accumulation") -> Result:
+                waveform_processing_mode: str = "threshold_accumulation", motion_risk: bool = False) -> Result:
         command = "to_measure {} {:.12g} {}".format(number_of_waveforms, emitting_frequency, auto_mode)
-        if (instant_ai_frequency_threshold != 0.0 or instant_ai_target_points_per_waveform != 100 or
+        if (motion_risk or instant_ai_frequency_threshold != 0.0 or instant_ai_target_points_per_waveform != 100 or
                 instant_ai_max_reliable_polling_hz != 10.0 or waveform_processing_mode != "threshold_accumulation"):
             command += " {:.12g} {} {:.12g}".format(
                 instant_ai_frequency_threshold, instant_ai_target_points_per_waveform,
                 instant_ai_max_reliable_polling_hz)
-            if waveform_processing_mode != "threshold_accumulation":
+            if motion_risk or waveform_processing_mode != "threshold_accumulation":
                 command += " {}".format(waveform_processing_mode)
+            if motion_risk:
+                command += " motion_risk"
         return self.communicate(command)
 
     def dump(self, filename: str, number_of_waveforms: int, emitting_frequency: float,
              auto_mode: bool = False, instant_ai_frequency_threshold: float = 0.0,
              instant_ai_target_points_per_waveform: int = 100,
              instant_ai_max_reliable_polling_hz: float = 10.0,
-             waveform_processing_mode: str = "threshold_accumulation") -> Result:
+             waveform_processing_mode: str = "threshold_accumulation", motion_risk: bool = False) -> Result:
         command = "to_dump {} {} {:.12g} {}".format(filename, number_of_waveforms, emitting_frequency, auto_mode)
-        if (instant_ai_frequency_threshold != 0.0 or instant_ai_target_points_per_waveform != 100 or
+        if (motion_risk or instant_ai_frequency_threshold != 0.0 or instant_ai_target_points_per_waveform != 100 or
                 instant_ai_max_reliable_polling_hz != 10.0 or waveform_processing_mode != "threshold_accumulation"):
             command += " {:.12g} {} {:.12g}".format(
                 instant_ai_frequency_threshold, instant_ai_target_points_per_waveform,
                 instant_ai_max_reliable_polling_hz)
-            if waveform_processing_mode != "threshold_accumulation":
+            if motion_risk or waveform_processing_mode != "threshold_accumulation":
                 command += " {}".format(waveform_processing_mode)
+            if motion_risk:
+                command += " motion_risk"
         return self.communicate(command)
 
-    def process(self, filename: str, waveform_processing_mode: str = None) -> Result:
+    def process(self, filename: str, waveform_processing_mode: str = None, motion_risk: bool = False) -> Result:
         command = "to_process {}".format(filename)
-        if waveform_processing_mode is not None:
-            command += " {}".format(waveform_processing_mode)
+        if waveform_processing_mode is not None or motion_risk:
+            command += " {}".format(waveform_processing_mode or "threshold_accumulation")
+        if motion_risk:
+            command += " motion_risk"
         return self.communicate(command)
 
     def sampling_progress(self) -> Result:
@@ -187,7 +198,7 @@ class Sampler:
 
     def query(self) -> Result:
         result = self.communicate("to_query")
-        if result.success:
+        if result.success or result.wave_time_us:
             invalid_field = self._first_non_finite_field(result)
             if invalid_field:
                 result.success = False
@@ -196,6 +207,7 @@ class Sampler:
                 result.retryable = True
                 result.invalid_field = invalid_field
                 result.wave = []
+                result.wave_time_us = []
                 result.time_line = []
                 result.estimate = []
                 result.v0 = 0.0
@@ -209,6 +221,14 @@ class Sampler:
 
     @staticmethod
     def _first_non_finite_field(result: Result):
+        if hasattr(result, "fit_v_inf"):
+            v = result.fit_v_inf
+            if type(v) is not float or not math.isfinite(v) or v <= 0:
+                return "fit_v_inf"
+        times = result.wave_time_us
+        if times and (len(times) != len(result.wave) or times[0] != 0 or
+                      any(not math.isfinite(b) or b <= a for a, b in zip(times, times[1:]))):
+            return "wave_time_us"
         for field in ("maximum", "minimum", "sampling_interval", "wave_interval", "tau", "w", "b", "loss",
                       "v_inf", "cycle_maximum", "cycle_minimum", "cycle_vmax", "cycle_vmin", "cycle_vpp",
                       "cycle_vtop", "cycle_vbase"):

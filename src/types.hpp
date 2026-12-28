@@ -8,6 +8,11 @@
 typedef std::vector<double> Vector;
 typedef std::shared_ptr<Vector> VectorPtr;
 
+struct ChargeTrace {
+    Vector time_us;
+    Vector voltage;
+};
+
 struct Waveform {
     VectorPtr values;
     double interval;
