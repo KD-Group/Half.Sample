@@ -18,6 +18,8 @@ def test_adaptive_protocol(client):
     client.communicate = lambda command: command
     assert client.measure(1, .5, extra_seconds=0) == (
         "to_measure 1 0.5 False 0 100 10 threshold_accumulation adaptive 0")
+    from pathlib import Path
+    assert client.dump(Path("wave.txt"), 1, .5) == "to_dump wave.txt 1 0.5 False"
     for value in (-1, 1.5, True, 3601):
         with pytest.raises(ValueError):
             client.measure(1, .5, extra_seconds=value)
@@ -98,7 +100,8 @@ def test_accurate_fit_needs_no_extra_cycles(client):
     assert r.tau == pytest.approx(500000, rel=.001)
 
 
-def test_almost_discrete_step_cannot_create_tau(client, tmp_path):
+@pytest.mark.parametrize("outlier", [False, True])
+def test_almost_discrete_step_cannot_create_tau(client, tmp_path, outlier):
     path = instant_file(tmp_path / "step.txt", 0)
     lines = path.read_text().splitlines()
     for index in range(201):
@@ -106,12 +109,22 @@ def test_almost_discrete_step_cannot_create_tau(client, tmp_path):
         if phase < 50:
             row = lines[8 + index].split(',')
             row[2] = str(.2 + 1e-6 * phase if phase < 2 else .3)
+            if outlier and phase == 31:
+                row[2] = '.32'
             lines[8 + index] = ','.join(row)
     path.write_text('\n'.join(lines) + '\n')
     client.communicate("to_config 1 0.1 False 0.1 100 10 independent_cycle adaptive 0")
     client.process(str(path), "independent_cycle")
     r = client.query()
     assert not r.success and r.fit_quality == "invalid" and not r.needs_longer_window
+
+
+def test_resolved_fast_curve_has_intermediate_points(client, tmp_path):
+    path = instant_file(tmp_path / "fast.txt", .04)
+    client.communicate("to_config 1 0.1 False 0.1 100 10 independent_cycle adaptive 0")
+    client.process(str(path), "independent_cycle")
+    r = client.query()
+    assert r.success and r.tau == pytest.approx(40000, rel=.001)
 
 
 def test_unresolvable_step_does_not_spend_all_cycles(client):

@@ -1,4 +1,5 @@
 #include "../../src/processor/processor.hpp"
+#include "../../src/sampler/adaptive_capture.hpp"
 #include "../../src/global/global.hpp"
 #include "../../src/commander/measure.hpp"
 
@@ -87,6 +88,39 @@ void assert_non_finite_estimate_is_rejected(double Estimate::EstimatedResult::* 
 } // namespace
 
 void test_processor_transaction() {
+    struct FailedExtra : RetryThenFailSampler {
+        bool sample(const Config::SamplingConfig& c, Result::SamplingResult& result) override {
+            if (++attempts > 1) {
+                result.error_code = Error::ErrorHandleNotValid;
+                return false;
+            }
+            result.totalSamplingBuffer.assign(c.sampling_length_per_sample, 0.);
+            for (int i = 0; i < 400; ++i)
+                result.totalSamplingBuffer[i + 400] = .16 - .03 * std::exp(-i / 300.) + .011 * std::sin(i / 3.);
+            return true;
+        }
+    } device;
+    Config::SamplingConfig c{};
+    c.extra_seconds = 4;
+    c.emitting_frequency = 1;
+    c.waveform_length = 1000;
+    c.sampling_frequency = 1000;
+    c.sampling_interval = 1000;
+    c.valid_length = 400;
+    c.number_of_waveforms = c.sampling_time = 1;
+    c.sampling_length_per_sample = 2000;
+    Result::SamplingResult partial(false);
+    Sampler::AdaptiveCapture adaptive;
+    assert(!adaptive.collect(device, c, partial));
+    assert(device.attempts == 2 && partial.error_code == Error::ErrorHandleNotValid);
+    assert(partial.estimate.y && partial.estimate.time_us.size() == 400);
+    assert(!partial.success && !partial.estimate.tau && partial.extra_seconds_used == 2);
+    c.number_of_waveforms = 2;
+    partial.resultWave.resize(c.valid_length);
+    assert(Commander::Processor::align(c, partial));
+    assert(!Commander::Processor::summation(c, partial));
+    assert(Error::category(partial.error_code) == "waveform_count");
+
     // Blocking between two RunOnce calls breaks both phase and baseline.
     Config::SamplingConfig split;
     split.emitting_frequency = 0.5;

@@ -246,10 +246,22 @@ bool fit_adaptive(const Traces& raw, EstimatedResult& result) {
     for (const auto& trace : raw) {
         const auto& y = trace.voltage;
         double jump = 0;
-        for (std::size_t i = 1; i < y.size(); ++i) jump = std::max(jump, y[i] - y[i - 1]);
-        auto limits = std::minmax_element(y.begin(), y.end());
-        double span = *limits.second - *limits.first;
-        if (span > 1e-10 && (jump < .90 * span || jump < 6 * noise)) resolved = true;
+        std::size_t edge = 1;
+        for (std::size_t i = 1; i < y.size(); ++i) {
+            if (y[i] - y[i - 1] > jump) {
+                edge = i;
+                jump = y[i] - y[i - 1];
+            }
+        }
+        if (!(jump > 1e-10)) continue;
+        Vector before(y.begin(), y.begin() + edge), after(y.begin() + edge, y.end());
+        double low = median(before), high = median(after);
+        double margin = std::max(2. * noise, 1e-4 * jump);
+        // Use robust levels around the jump, not extrema: one spike on
+        // the plateau cannot manufacture curvature. A fast clean charge
+        // still has a resolved point just after the first large increment.
+        if (jump < 6 * noise || jump < .9 * (high - low) ||
+            (y[edge] > low + margin && y[edge] < high - margin)) resolved = true;
     }
     if (!resolved) return false;
     Window best;

@@ -384,7 +384,8 @@ bool summation(const Config::SamplingConfig& config, Result::SamplingResult& res
     }
 
     if (copy_times == 0 || (timed && copy_times < config.number_of_waveforms)) {
-        result.error_code = Error::WAVE_NOT_FOUND;
+        result.error_code = config.adaptive() && copy_times > 0 ?
+                            Error::INSTANT_AI_WAVEFORM_COUNT_INSUFFICIENT : Error::WAVE_NOT_FOUND;
         return false;
     }
 
@@ -467,14 +468,13 @@ Waveform average(const Config::SamplingConfig& config, Result::SamplingResult& r
     return {merged_wave, interval, rapid_decline_point_idx};
 }
 
-bool estimate(const Config::SamplingConfig& config, Result::SamplingResult& result, bool preview) {
+bool estimate(const Config::SamplingConfig& config, Result::SamplingResult& result) {
     if (!config.auto_mode && !config.motion_risk && !result.charges.empty() &&
         config.emitting_frequency < Constant::HighSpeedSamplingThreshold) {
         for (auto& trace : result.charges)
             trim_discharge(trace, result.maximum - result.minimum);
         const bool valid = config.adaptive() ? Estimate::fit_adaptive(result.charges, result.estimate)
                                              : Estimate::fit_charge(result.charges, result.estimate);
-        if (preview) return valid;
         const auto& first = result.charges.front();
         // A single cycle can be plotted at its real, possibly nonuniform times.
         // For multiple cycles, average for display only on the first time grid.

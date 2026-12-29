@@ -34,7 +34,14 @@ bool AdaptiveCapture::more(const Config::SamplingConfig& base, Result::SamplingR
     preview.instant_ai_readings.swap(result.instant_ai_readings);
     preview.totalSamplingBuffer.swap(result.totalSamplingBuffer);
     if (!ready) return stop(last_valid ? "extra_rejected" : "alignment");
-    const bool valid = Commander::Processor::estimate(c, preview, true);
+    const bool valid = Commander::Processor::estimate(c, preview);
+    // Save only the measured trace, never provisional fit parameters.
+    // It is diagnostic evidence if the next hardware read fails.
+    if (preview.estimate.y && !preview.estimate.time_us.empty()) {
+        result.estimate.y = std::move(preview.estimate.y);
+        result.estimate.time_us = std::move(preview.estimate.time_us);
+        result.estimate.interval = preview.estimate.interval;
+    }
     const auto& q = preview.estimate.quality;
     if (!valid && last_valid) return stop("extra_rejected");
     if (!valid && !q.needs_longer_window) return stop("no_transition");
@@ -82,7 +89,10 @@ bool AdaptiveCapture::extend(const Config::SamplingConfig& base, Result::Samplin
 bool AdaptiveCapture::collect(Sampler& device, Config::SamplingConfig& config, Result::SamplingResult& result) {
     auto base = config;
     base.dump_file_path.clear();
-    if (!device.sample(base, result)) return false;
+    if (!device.sample(base, result)) {
+        if (!result.cancelled && result.extra_cycles) result.stop_reason = "read_failed";
+        return false;
+    }
     if (!base.is_instant()) {
         const double cost = 2. * base.waveform_length / base.sampling_frequency;
         while (more(base, result, cost)) {
@@ -101,6 +111,7 @@ bool AdaptiveCapture::collect(Sampler& device, Config::SamplingConfig& config, R
             result.extra_seconds_used += cost;
             if (!device.sample(batch, extra)) {
                 result.error_code = extra.error_code;
+                result.stop_reason = "read_failed";
                 return false;
             }
             result.totalSamplingBuffer.insert(result.totalSamplingBuffer.end(),
@@ -113,6 +124,7 @@ bool AdaptiveCapture::collect(Sampler& device, Config::SamplingConfig& config, R
         result.error_code = Error::USER_CANCELLED;
         return false;
     }
+    result.estimate = Estimate::EstimatedResult();
     config = expanded(config, result.extra_cycles);
     if (!Sampler::dump_origin_data(config, result)) return false;
     select_prefix(config, result);

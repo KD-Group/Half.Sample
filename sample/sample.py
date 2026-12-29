@@ -176,7 +176,7 @@ class Sampler:
              instant_ai_max_reliable_polling_hz: float = 10.0,
              waveform_processing_mode: str = "threshold_accumulation", motion_risk: bool = False,
              extra_seconds=None) -> Result:
-        return self._acquire("to_dump " + filename, number_of_waveforms, emitting_frequency, auto_mode,
+        return self._acquire("to_dump " + str(filename), number_of_waveforms, emitting_frequency, auto_mode,
                              instant_ai_frequency_threshold, instant_ai_target_points_per_waveform,
                              instant_ai_max_reliable_polling_hz, waveform_processing_mode, motion_risk, extra_seconds)
 

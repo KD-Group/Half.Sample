@@ -344,7 +344,8 @@ void emit_query_result(const Config::SamplingConfig& config,
         Base::line("extra_seconds_used", result.extra_seconds_used);
         Base::line("stop_reason", result.stop_reason.empty() ? std::string("offline") : result.stop_reason);
     }
-    const bool has_charge = (success || result.error_code == Error::FIT_NOT_IDENTIFIABLE) &&
+    const bool has_charge = (success || result.error_code == Error::FIT_NOT_IDENTIFIABLE ||
+                             (config.adaptive() && !cancelled && result.stop_reason == "read_failed")) &&
         result.estimate.y && !result.estimate.time_us.empty();
     if (has_charge) {
         printf("wave_time_us = [");
