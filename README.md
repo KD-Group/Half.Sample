@@ -54,7 +54,7 @@ cpp_build\daq_capability_test_xnavi.exe --help
 应用层应把下列三项作为全局采集卡设置，并在每次 `measure` 或 `dump` 时一起传入。
 推荐的出厂默认值为：
 
-- `instant_ai_frequency_threshold=0.1` Hz：Instant/Buffered 切换阈值。
+- `instant_ai_frequency_threshold=0.125` Hz：Instant/Buffered 切换阈值。
 - `instant_ai_target_points_per_waveform=100`：每个完整波形的目标重建点数。
 - `instant_ai_max_reliable_polling_hz=10`：驱动可靠软件轮询频率上限。
 
@@ -64,21 +64,38 @@ from sample import sampler
 sampler.measure(
     number_of_waveforms=3,
     emitting_frequency=0.05,
-    instant_ai_frequency_threshold=0.1,
+    instant_ai_frequency_threshold=0.125,
     instant_ai_target_points_per_waveform=100,
     instant_ai_max_reliable_polling_hz=10,
 )
 ```
 
-当阈值大于 0 且发射频率小于等于阈值时选择 legacy Instant AI；高于阈值时
-选择原有 Buffered AI。Python API 的阈值参数仍默认为 0，以保证未传新参数的旧程序继续
+从 0.1.32 开始，启用 Instant 后，发射频率不高于阈值、或不高于 0.125 Hz 时选择 Instant AI。
+后者覆盖仍使用旧阈值 0.1 的配置：在 0.125 Hz 两个周期正好占满单批 1600 万点，没有边沿余量。
+低于 10 Hz 且按请求平均次数分批超过 4000 万点时也切换到 Instant；若无法保证每周期至少
+20 点或重建容量不足，拒绝该请求。Python API 的阈值参数仍默认为 0，以保证未传新参数的旧程序继续
 使用 Buffered AI；新集成应显式传入上述三个推荐值。Buffered AI 原有规则保持不变：发射
 频率低于 10 Hz 使用 1 MHz，否则使用 20 MHz。
 
 Instant AI 只启动一次连续采集会话。若要得到 `N` 个完整波形，因开始相位未知，计划采集
 窗口固定为 `(N+1)/f` 秒，不把 `N` 个周期拆成独立任务。例如 `f=0.05 Hz`、`N=1`
-时计划采集 `(1+1)/0.05 = 40` 秒。实际轮询率为
-`min(f * target_points, max_reliable_polling_hz)`。
+时计划采集 `(1+1)/0.05 = 40` 秒。每次请求按
+`P = min(target_points, floor(max_reliable_polling_hz / f))` 计算实际网格，轮询率为 `f * P`。
+目标 100、上限 10 Hz 时，0.125 Hz 取 80 点，0.1 Hz 取 100 点。两种情况均每 100 ms 读取一次。
+文件记录实际网格，回放不根据当前设置重新限速。可用 mock_sampler 离线执行：
+
+```text
+set_sampler mock_sampler
+set_sampler_value mock_v0 0.12
+set_sampler_value mock_v_inf 0.146484
+set_sampler_value mock_tau 500000
+set_sampler_value mock_noise 0
+to_measure 32 0.125 False 0.125 100 10 independent_cycle adaptive 30
+is_measuring
+to_query
+```
+
+等 `is_measuring` 返回 False 后再查询；改为 0.1 Hz 时仅更换第二个测量参数。
 
 采集启动后可轮询进度或请求取消：
 
