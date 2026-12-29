@@ -88,7 +88,16 @@ bool run_continuous_acquisition(const ContinuousSchedule& original, int target_c
         result.instant_ai_readings.push_back(
             {planned, timing.actual_seconds, voltage, true, 0, timing.completed_seconds});
         result.progress.successful_reads.fetch_add(1);
-        result.progress.completed_cycles.store(cycles.observe(voltage));
+        // Report elapsed acquisition periods, as in the mock. Only the
+        // subsequent reconstruction can count accepted complete waveforms.
+        if (config && config->timed_measurement()) {
+            const int target = result.progress.target_cycles.load();
+            const int elapsed = static_cast<int>(std::floor(planned * config->emitting_frequency));
+            result.progress.completed_cycles.store(planned == schedule.duration_seconds
+                ? target : std::min(target, elapsed));
+        } else {
+            result.progress.completed_cycles.store(cycles.observe(voltage));
+        }
         if (result.progress.cancel_requested.load(std::memory_order_acquire))
             return cancel(platform, result);
         if (timing.timed_out) {

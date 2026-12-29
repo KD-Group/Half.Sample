@@ -1,6 +1,7 @@
 #include "instant_ai.hpp"
 
 #include "../constant.hpp"
+#include "../processor/confirmed_range.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -272,12 +273,18 @@ ReconstructionResult reconstruct_continuous(const TimedReadings& input, int requ
 
     double minimum = readings.front().voltage;
     double maximum = readings.front().voltage;
+    ConfirmedRange levels;
     for (std::size_t i = 0; i < readings.size(); ++i) {
+        if (timed_fit) levels.observe(readings[i].voltage);
         minimum = std::min(minimum, readings[i].voltage);
         maximum = std::max(maximum, readings[i].voltage);
     }
+    if (timed_fit) {
+        minimum = levels.low;
+        maximum = levels.high;
+    }
     const double span = maximum - minimum;
-    if (span < Constant::MinVoltageAmplitude) {
+    if (!std::isfinite(span) || span <= 0 || (!timed_fit && span < Constant::MinVoltageAmplitude)) {
         return result;
     }
 
@@ -296,6 +303,8 @@ ReconstructionResult reconstruct_continuous(const TimedReadings& input, int requ
             high_seen = false;
             armed = true;
         } else if (reading.voltage >= upper) {
+            if (timed_fit && i + 1 < readings.size() && readings[i + 1].voltage <= lower && armed)
+                continue;
             if (armed) edges.push_back(reading.actual_seconds);
             armed = false;
             high_seen = true;
@@ -405,7 +414,16 @@ ReconstructionResult reconstruct_continuous(const TimedReadings& input, int requ
         int used = 0;
         for (auto it = first; it != readings.begin() && used < baseline_points;) {
             --it;
-            if (it->voltage >= upper || rise - it->actual_seconds > theoretical_period * 0.25) break;
+            if (rise - it->actual_seconds > theoretical_period * 0.25) break;
+            // Apply the low band on both sides of the confirmed minimum.
+            // Do not let an isolated excursion bias the baseline and V_inf,
+            // or enter the baseline resamples used for uncertainty.
+            if (timed_fit && it->voltage < minimum - (lower - minimum)) continue;
+            if (it->voltage >= upper) {
+                if (timed_fit && it != readings.begin() && (it - 1)->voltage <= lower &&
+                    (it + 1)->voltage <= lower) continue;
+                break;
+            }
             if (it->voltage > lower) continue;  // between thresholds: not the low level
             baseline_samples.push_back(it->voltage);
             pre += it->voltage;
@@ -415,15 +433,38 @@ ReconstructionResult reconstruct_continuous(const TimedReadings& input, int requ
         if (used) {
             trace.baseline.swap(baseline_samples);
             pre /= used;
+            // A crossing confirms a cycle, but can occur well into a slow
+            // charge. Recover the contiguous transition after the last low
+            // reading, limited to the same pre-edge window as the baseline.
+            // Keep the measured time axis; do not invent the switch time.
+            auto confirmed = first;
+            if (timed_fit) {
+                while (first != readings.begin() && (first - 1)->voltage > lower &&
+                       (first - 1)->voltage < upper &&
+                       rise - (first - 1)->actual_seconds <= theoretical_period * .25) --first;
+            }
             std::size_t duplicates = 0;
+            auto next_high = confirmed;
             for (auto it = first; it != readings.end() && it->actual_seconds < next; ++it) {
                 if (it->voltage < upper) {
-                    auto after = it + 1;
-                    if (after != readings.end() && after->actual_seconds < next && after->voltage >= upper)
-                        continue; // isolated dip: exclude it, do not interpolate
-                    break;
+                    if (!timed_fit || it->voltage <= lower) {
+                        auto after = it + 1;
+                        if (after != readings.end() && after->actual_seconds < next && after->voltage >= upper)
+                            continue; // isolated dip: exclude it, do not interpolate
+                        break;
+                    }
+                    // Between the two thresholds a slow rising signal can
+                    // recross the upper level several times. Keep the actual
+                    // samples only when high is regained before a low level.
+                    if (it >= next_high) {
+                        next_high = it + 1;
+                        while (next_high != readings.end() && next_high->actual_seconds < next &&
+                               next_high->voltage > lower && next_high->voltage < upper) ++next_high;
+                        if (next_high == readings.end() || next_high->actual_seconds >= next ||
+                            next_high->voltage < upper) break;
+                    }
                 }
-                const double t = (it->actual_seconds - rise) * 1e6;
+                const double t = (it->actual_seconds - first->actual_seconds) * 1e6;
                 if (!trace.time_us.empty() && t == trace.time_us.back()) {
                     trace.voltage.back() += (it->voltage - pre - trace.voltage.back()) / ++duplicates;
                     continue;

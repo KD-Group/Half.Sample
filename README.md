@@ -97,6 +97,17 @@ to_query
 
 等 `is_measuring` 返回 False 后再查询；改为 0.1 Hz 时仅更换第二个测量参数。
 
+低频正式测量（0 < f < 10 Hz，非 `auto_mode`，非 `motion_risk`；Buffered 或连续 Instant V2）
+不再把 100 mV 当成无信号的固定分界。先比较 P90−P10 和相邻差分噪声，再检查完整周期、
+充电方向和相对于直线的曲率。旧 Instant V1、保护和高频不改。进度中的 `completed_cycles`
+是正式 Instant 已采集的时间周期数；有效周期看 `instant_ai_complete_waveforms`，拟合周期看
+`fit_cycles`。实测幅差 `v_inf` 与拟合渐近值 `fit_v_inf` 不能互换。带噪短窗口可能得到
+`fit_quality=limited`，不代表达到标定精度。
+
+复核弱信号：上面 mock 改为 `mock_v0 0.02`、`mock_tau 4000000`、
+`mock_phase_offset 0`，执行 `to_measure 1 0.125 False 0.1 100 10 independent_cycle adaptive 30`。
+无噪声时预期实测幅差约 98.775 mV，τ 约 4,000,000 μs，拟合渐近值约 146.484 mV。
+
 采集启动后可轮询进度或请求取消：
 
 ```python

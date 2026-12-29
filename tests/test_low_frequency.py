@@ -1,4 +1,5 @@
 import math
+import random
 import time
 
 import pytest
@@ -232,6 +233,195 @@ def test_reject_invalid_fit_voltage(client, monkeypatch):
     r.success, r.tau, r.fit_v_inf = True, 10., float("nan")
     monkeypatch.setattr(client, "communicate", lambda command: r)
     assert not client.query().success
+
+
+def finish_measurement(client):
+    deadline = time.monotonic() + 15
+    while client.is_measuring:
+        assert time.monotonic() < deadline
+        time.sleep(.005)
+    return client.query()
+
+
+@pytest.mark.parametrize("mode", ["independent_cycle", "threshold_accumulation"])
+@pytest.mark.parametrize("hz,n,tau,plateau", [
+    (.125, 1, 4., .146484), (.1, 4, 8., .146484),
+    (.125, 32, .5, .06), (.1, 64, .5, .06),
+])
+def test_weak_instant_measure_dump_replay_and_motion(client, tmp_path, mode, hz, n, tau, plateau):
+    for key, value in (("mock_phase_offset", 0), ("mock_noise", 0), ("mock_tau", tau * 1e6),
+                       ("mock_v0", .02), ("mock_v_inf", plateau)):
+        client.set_sampler_value(key, value)
+    args = (n, hz, False, .1, 100, 10, mode)
+    client.measure(*args, extra_seconds=30)
+    direct = finish_measurement(client)
+    assert direct.success, direct.message
+    assert direct.v_inf < .1 and direct.instant_ai_complete_waveforms == n
+    assert direct.wave[0] == pytest.approx(.02, abs=1e-6)
+    assert direct.fit_cycles == n and direct.extra_cycles == 0
+    assert direct.tau == pytest.approx(tau * 1e6, rel=.01)
+    assert direct.fit_v_inf == pytest.approx(plateau, abs=.001)
+    path = str(tmp_path / "weak.txt")
+    client.dump(path, *args, extra_seconds=0)
+    saved = finish_measurement(client)
+    assert saved.success and saved.tau == pytest.approx(direct.tau)
+    client.process(path, mode, motion_risk=True)
+    protected = client.query()
+    assert not protected.success and protected.message == "voltage_not_enough"
+    assert protected.v_inf == pytest.approx(direct.v_inf, abs=.000001)
+    client.process(path, mode)
+    replayed = client.query()
+    assert replayed.success and replayed.fit_cycles == n
+    assert replayed.tau == pytest.approx(direct.tau, rel=1e-5)
+    assert replayed.fit_v_inf == pytest.approx(direct.fit_v_inf, abs=.00001)
+
+
+@pytest.mark.parametrize("n", [2, 64])
+def test_weak_noisy_slow_rise_can_recross_upper_threshold(client, n):
+    # At 0.1 Hz the second noisy cycle crosses 30.55 mV then dips
+    # to 28.9 and 30.5 mV before rising through 33 mV. It is not over.
+    for key, value in (("mock_phase_offset", 0), ("mock_noise", .00433),
+                       ("mock_tau", 8e6), ("mock_v0", .02), ("mock_v_inf", .146484)):
+        client.set_sampler_value(key, value)
+    client.measure(n, .1, False, .1, 100, 10, "independent_cycle", extra_seconds=30)
+    r = finish_measurement(client)
+    assert len(r.wave) >= 35
+    assert r.success and r.fit_cycles >= n, r.message
+    assert r.tau == pytest.approx(8e6, rel=.15)
+    assert r.fit_v_inf == pytest.approx(.146484, abs=.015)
+
+
+@pytest.mark.parametrize("mode", ["independent_cycle", "threshold_accumulation"])
+def test_weak_buffered_noisy_slow_rise_uses_low_baseline(client, mode):
+    for key, value in (("mock_phase_offset", .75), ("mock_noise", .00433),
+                       ("mock_tau", 50000), ("mock_v0", .01), ("mock_v_inf", .06)):
+        client.set_sampler_value(key, value)
+    for n in (1, 2, 4):
+        client.measure(n, 5, False, .1, 100, 10, mode, extra_seconds=0)
+        r = finish_measurement(client)
+        assert r.success, r.message
+        assert r.tau == pytest.approx(50000, rel=.01)
+        assert r.fit_v_inf == pytest.approx(.06, abs=.001)
+
+
+@pytest.mark.parametrize("mode", ["independent_cycle", "threshold_accumulation"])
+def test_weak_buffered_charge_and_unchanged_motion(client, mode):
+    for key, value in (("mock_phase_offset", .75), ("mock_noise", 0),
+                       ("mock_tau", 50000), ("mock_v0", .03), ("mock_v_inf", .06)):
+        client.set_sampler_value(key, value)
+    args = (1, 5, False, .1, 100, 10, mode)
+    client.measure(*args, extra_seconds=0)
+    r = finish_measurement(client)
+    assert r.success and r.acquisition_mode == "buffered_ai", r.message
+    assert r.tau == pytest.approx(50000, rel=.01)
+    assert r.fit_v_inf == pytest.approx(.06, abs=.001)
+    client.measure(*args, motion_risk=True)
+    protected = finish_measurement(client)
+    assert not protected.success and protected.message == "voltage_not_enough"
+
+
+@pytest.mark.parametrize("kind", ["charge", "noise", "drift", "spike", "square", "ramp", "sine", "partial"])
+@pytest.mark.parametrize("scale", [1., 3.])
+def test_weak_signal_quality_is_not_a_peak_cutoff(client, tmp_path, kind, scale):
+    path = instant_file(tmp_path / "quality.txt", .5)
+    rows = path.read_text(encoding="ascii").splitlines()
+    rng = random.Random(123)
+    for i in range(201):
+        j = (i - 25) % 100
+        signal = 0.
+        if kind == "spike":
+            signal = .07 if j == 0 else 0.
+        elif kind == "drift":
+            signal = i * .0003
+        elif kind == "sine":
+            signal = .025 * math.sin(2 * math.pi * j / 100)
+        elif j < 50:
+            if kind in ("charge", "partial"):
+                signal = .06 - .04 * math.exp(-j / 5.)
+            elif kind == "square":
+                signal = .06
+            elif kind == "ramp":
+                signal = .02 + .0008 * j
+        row = rows[i + 8].split(",")
+        row[2] = str(-.31 + scale * (signal + rng.uniform(-.0005, .0005)))
+        rows[i + 8] = ",".join(row)
+    if kind == "partial":
+        rows = rows[:108]
+    path.write_text("\n".join(rows) + "\n", encoding="ascii")
+    client.communicate("to_config 1 0.1 False 0.1 100 10 independent_cycle adaptive 0")
+    client.process(str(path), "independent_cycle")
+    r = client.query()
+    if kind == "charge":
+        assert r.success, r.message
+        assert r.tau == pytest.approx(500000, rel=.05)
+        assert r.fit_v_inf == pytest.approx(.06 * scale, abs=.001)
+    else:
+        assert not r.success and not r.estimate and r.tau == 0
+        if kind == "ramp":
+            assert r.needs_longer_window and r.wave
+
+
+@pytest.mark.parametrize("options", ["", " adaptive 0"])
+def test_weak_delayed_step_with_small_plateau_error(client, tmp_path, options):
+    path = instant_file(tmp_path / "weak_step.txt", 0)
+    lines = path.read_text().splitlines()
+    for i in range(201):
+        phase = (i - 25) % 100
+        if phase < 50:
+            row = lines[8 + i].split(",")
+            row[2] = str(.02 if phase < 2 else .0598 if phase == 2 else .06)
+            lines[8 + i] = ",".join(row)
+    path.write_text("\n".join(lines) + "\n")
+    client.communicate("to_config 1 0.1 False 0.1 100 10 independent_cycle" + options)
+    client.process(str(path), "independent_cycle")
+    r = client.query()
+    assert not r.success and r.wave and not r.estimate
+
+
+@pytest.mark.parametrize("mode", ["threshold_accumulation", "independent_cycle"])
+@pytest.mark.parametrize("spike", [-.02, .5])
+def test_weak_buffered_baseline_ignores_isolated_extreme(client, tmp_path, mode, spike):
+    data = [0.] * 400000
+    for start in (50000, 250000):
+        for j in range(100000):
+            data[start + j] = .146484 - .026484 * math.exp(-j / 50000.)
+    data[20000] = spike
+    path = tmp_path / "buffered_spike.txt"
+    path.write_text(",".join(map(str, data)), encoding="ascii")
+    client.communicate("to_config 1 5 False 0.1 100 10 " + mode + " adaptive 0")
+    client.process(str(path), mode)
+    r = client.query()
+    assert r.success, r.message
+    assert r.tau == pytest.approx(50000, rel=.01)
+    assert r.fit_v_inf == pytest.approx(.146484, abs=.001)
+
+
+@pytest.mark.parametrize("spike", [-.02, .5])
+@pytest.mark.parametrize("position", [10, 20])
+def test_weak_instant_baseline_ignores_isolated_extreme(client, tmp_path, spike, position):
+    path = instant_file(tmp_path / "instant_spike.txt", .5)
+    rows = path.read_text().splitlines()
+    row = rows[8 + position].split(",")
+    row[2] = str(spike)
+    rows[8 + position] = ",".join(row)
+    path.write_text("\n".join(rows) + "\n")
+    r = replay(client, path)
+    assert r.success and r.tau == pytest.approx(500000, rel=.01)
+    assert r.fit_v_inf == pytest.approx(.146484, abs=.001)
+
+
+def test_weak_old_command_still_uses_real_timestamps(client, tmp_path):
+    path = instant_file(tmp_path / "old.txt", .5, shift=.037)
+    lines = path.read_text(encoding="ascii").splitlines()
+    for i in range(8, len(lines)):
+        fields = lines[i].split(",")
+        fields[2] = str(float(fields[2]) * .4)
+        lines[i] = ",".join(fields)
+    path.write_text("\n".join(lines) + "\n", encoding="ascii")
+    result = replay(client, path)
+    assert result.success and result.time_line[1] == pytest.approx(137000)
+    assert result.tau == pytest.approx(500000, rel=.001)
+    assert result.fit_v_inf == pytest.approx(.0585936, abs=.00001)
 
 
 @pytest.mark.parametrize("case", ["delayed_step", "duplicate", "dip", "slow_fall", "slow_start"])

@@ -45,6 +45,8 @@ bool evaluate_charge(const std::vector<ChargeTrace>& traces, double tau, Estimat
 
 bool fit_adaptive(const std::vector<ChargeTrace>& traces, EstimatedResult& result);
 
+bool has_curvature(const std::vector<ChargeTrace>& traces, double exponential_loss);
+
 bool fit_charge(const std::vector<ChargeTrace>& traces, EstimatedResult& result);
 
 EstimatedResult one_third_search_inner(const Waveform& wave);

@@ -277,7 +277,7 @@ bool fit_adaptive(const Traces& raw, EstimatedResult& result) {
             if (trial.score < best.score) best = std::move(trial);
         }
     }
-    if (!std::isfinite(best.score)) {
+    if (!std::isfinite(best.score) || !has_curvature(best.samples, best.fit.loss)) {
         // A continuing slope without a resolvable bend benefits from a
         // longer pulse; a pure step or flat plateau does not.
         result.quality.needs_longer_window = rise > std::max(2 * scale, 1e-9) &&

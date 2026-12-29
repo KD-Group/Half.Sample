@@ -8,9 +8,13 @@
 
 namespace Config {
 
-bool SamplingConfig::adaptive() const {
-    return extra_seconds >= 0 && !auto_mode && !motion_risk &&
+bool SamplingConfig::timed_measurement() const {
+    return !auto_mode && !motion_risk && emitting_frequency > 0 &&
            emitting_frequency < Constant::HighSpeedSamplingThreshold;
+}
+
+bool SamplingConfig::adaptive() const {
+    return extra_seconds >= 0 && timed_measurement();
 }
 
 bool SamplingConfig::update(int waveforms, double frequency, double instant_threshold, int instant_target_points,

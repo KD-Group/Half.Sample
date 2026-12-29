@@ -13,6 +13,7 @@ class FakePlatform : public Sampler::InstantAi::InstantAcquisitionPlatform {
     double now = 0.0;
     double start_offset = 0.01;
     double read_delay = 0.30;
+    double high_level = 5.0;
     int error_code = 0;
     bool cancel_during_read = false;
     bool cancel_in_wait = false;
@@ -30,7 +31,7 @@ class FakePlatform : public Sampler::InstantAi::InstantAcquisitionPlatform {
     int read(double& voltage) override {
         ++reads;
         const double phase = now - std::floor(now);
-        voltage = phase < 0.5 ? 5.0 : 0.0;
+        voltage = phase < 0.5 ? high_level : 0.0;
         now += read_delay;
         if (cancel_during_read) progress->request_cancel();
         return error_code;
@@ -48,6 +49,22 @@ Sampler::InstantAi::ContinuousSchedule dense_schedule() {
 }
 
 void test_instant_acquisition() {
+    {
+        Config::SamplingConfig config;
+        assert(config.update(3, 1.0, 1.0, 100, 100.0));
+        Result::SamplingResult result;
+        result.progress.reset(4.0, 4);
+        FakePlatform platform;
+        platform.progress = &result.progress;
+        platform.high_level = 0.06;
+        assert(Sampler::InstantAi::run_continuous_acquisition(dense_schedule(), 4, platform, result, &config));
+        assert(result.progress.completed_cycles.load() == 4);
+        assert(config.update(2, .079, .1, 100, 10.));
+        const auto schedule = Sampler::InstantAi::build_continuous_schedule(.079, 2, 100, 10.);
+        result.progress.reset(schedule.duration_seconds, 3);
+        assert(Sampler::InstantAi::run_continuous_acquisition(schedule, 3, platform, result, &config));
+        assert(result.progress.completed_cycles.load() == 3);
+    }
     {
         Result::SamplingResult result;
         result.progress.reset(1.0, 1);

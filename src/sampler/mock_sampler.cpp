@@ -87,8 +87,10 @@ bool MockSampler::sample(const Config::SamplingConfig& config, Result::SamplingR
             result.instant_ai_readings.push_back({planned, planned, voltage});
             result.progress.successful_reads.fetch_add(1);
             result.progress.update_elapsed(planned);
-            result.progress.completed_cycles.store(std::min(
-                result.progress.target_cycles.load(), static_cast<int>(std::floor(planned * config.emitting_frequency))));
+            const int target = result.progress.target_cycles.load();
+            const int elapsed = static_cast<int>(std::floor(planned * config.emitting_frequency));
+            result.progress.completed_cycles.store(terminal_read && config.timed_measurement()
+                ? target : std::min(target, elapsed));
         }
         result.instant_ai_actual_duration_seconds = schedule.duration_seconds;
         result.progress.update_elapsed(schedule.duration_seconds);

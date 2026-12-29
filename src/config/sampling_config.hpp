@@ -22,7 +22,7 @@ struct SamplingConfig {
     double instant_ai_min_read_interval_seconds = 0.1;
 
     double sampling_frequency; // Hz
-    double emitting_frequency; // Hz
+    double emitting_frequency = 0.0; // Hz
     double sampling_interval;  // us
 
     double waveforms_per_sample; // 采集卡每次采样时能得到的最大波形数量，可能采集到部分波形，因此为double类型，例如0.5
@@ -41,6 +41,7 @@ struct SamplingConfig {
                static_cast<std::size_t>(supplemental_batches) * 2 * waveform_length;
     }
     bool adaptive() const;
+    bool timed_measurement() const;
 
     std::string waveform_processing_mode = "threshold_accumulation";
 

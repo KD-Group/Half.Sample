@@ -43,7 +43,8 @@ IndependentCycleResult extract_independent_cycles(const std::vector<double>& sam
                                                   std::size_t end,
                                                   int sampling_frequency,
                                                   double emitting_frequency,
-                                                  int requested_waveforms);
+                                                  int requested_waveforms,
+                                                  bool timed_fit = false);
 
 } // namespace Processor
 } // namespace Commander

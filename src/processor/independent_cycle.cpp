@@ -1,4 +1,5 @@
 #include "independent_cycle.hpp"
+#include "confirmed_range.hpp"
 
 #include "../constant.hpp"
 
@@ -114,17 +115,23 @@ ChargeTrace buffered_charge(const std::vector<double>& samples, std::size_t begi
                             double lower_bound) {
     ChargeTrace trace;
     if (end <= begin || end > samples.size()) return trace;
-    // Walk past a gradual transition, using only whole pre-edge windows
-    // in this acquisition. A constant offset would bias b but not tau.
+    // A single non-monotonic pair of noisy means is not a baseline.
+    // Find the first low window within this acquisition. It can still
+    // straddle the transition, so use the previous low window if present.
     const std::size_t window = Constant::CroppedLength / 2;
-    double baseline, earlier;
+    double baseline;
     do {
         if (rise < block_begin + 2 * window) return trace;
         baseline = mean_window(samples, rise - 2 * window, rise - window);
         rise -= window;
-        if (rise < block_begin + 2 * window) break;
-        earlier = mean_window(samples, rise - 2 * window, rise - window);
-    } while (baseline > lower_bound && earlier < baseline);
+    } while (baseline > lower_bound);
+    if (rise >= block_begin + 2 * window) {
+        const double earlier = mean_window(samples, rise - 2 * window, rise - window);
+        if (earlier <= lower_bound) {
+            baseline = earlier;
+            rise -= window;
+        }
+    }
     trace.baseline.assign(samples.begin() + rise - window, samples.begin() + rise);
     // Constant-width boxcar averaging preserves an exponential's tau and plateau.
     // Never merge a partial bin across the falling edge.
@@ -149,7 +156,8 @@ IndependentCycleResult extract_independent_cycles(const std::vector<double>& sam
                                                   std::size_t end,
                                                   int sampling_frequency,
                                                   double emitting_frequency,
-                                                  int requested_waveforms) {
+                                                  int requested_waveforms,
+                                                  bool timed_fit) {
     IndependentCycleResult result;
     if (sampling_frequency <= 0 || !std::isfinite(emitting_frequency) || emitting_frequency <= 0.0 ||
         requested_waveforms <= 0 || begin >= end || end > samples.size()) {
@@ -162,16 +170,22 @@ IndependentCycleResult extract_independent_cycles(const std::vector<double>& sam
     double minimum = std::numeric_limits<double>::infinity();
     double maximum = -std::numeric_limits<double>::infinity();
     std::size_t finite_samples = 0;
+    ConfirmedRange levels;
     for (std::size_t i = begin; i < end; ++i) {
         const double sample = samples[i];
+        if (timed_fit) levels.observe(sample);
         if (!std::isfinite(sample)) continue;
         minimum = std::min(minimum, sample);
         maximum = std::max(maximum, sample);
         ++finite_samples;
     }
     if (finite_samples < 2) return result;
+    if (timed_fit) {
+        minimum = levels.low;
+        maximum = levels.high;
+    }
     const double span = maximum - minimum;
-    if (!std::isfinite(span) || span < Constant::MinVoltageAmplitude) return result;
+    if (!std::isfinite(span) || span <= 0 || (!timed_fit && span < Constant::MinVoltageAmplitude)) return result;
 
     const double lower_bound = minimum + span * Constant::LowerBound;
     const double upper_bound = minimum + span * Constant::UpperBound;
@@ -294,8 +308,10 @@ IndependentCycleResult extract_independent_cycles(const std::vector<double>& sam
         if (emitting_frequency < Constant::HighSpeedSamplingThreshold) {
             // Confirmed edges point to the beginning of a majority window.
             // Start after its end, and stop before the falling window starts.
+            const auto lookback = std::min<std::size_t>(anchor - begin,
+                std::max(Constant::CroppedLength, waveform_length / 4));
             result.charges.push_back(buffered_charge(samples, anchor + confirmation_points,
-                edges.falling[falling_index], 1e6 / sampling_frequency, begin, anchor, lower_bound));
+                edges.falling[falling_index], 1e6 / sampling_frequency, anchor - lookback, anchor, lower_bound));
         }
         result.cycle_vmaxs.push_back(cycle_vmax);
         result.cycle_vmins.push_back(cycle_vmin);

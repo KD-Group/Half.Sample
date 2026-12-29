@@ -47,6 +47,47 @@ bool evaluate_charge(const std::vector<ChargeTrace>& traces, double tau, Estimat
     return std::isfinite(fit.loss) && std::isfinite(fit.b) && std::isfinite(fit.w);
 }
 
+// Compare against an independent straight line per cycle, on exactly the
+// same timestamps as the exponential. Only tau adds a shared parameter.
+bool has_curvature(const std::vector<ChargeTrace>& traces, double exponential_loss) {
+    double linear_loss = 0, step_loss = 0;
+    std::size_t residual_dof = 0;
+    for (const auto& trace : traces) {
+        const auto& t = trace.time_us;
+        const auto& y = trace.voltage;
+        if (t.size() < 3 || y.size() != t.size()) return false;
+        double mt = 0, my = 0, tt = 0, ty = 0;
+        std::size_t edge = 1;
+        for (std::size_t i = 0; i < t.size(); ++i) {
+            if (i && y[i] - y[i - 1] > y[edge] - y[edge - 1]) edge = i;
+            const double dt = t[i] - mt;
+            mt += dt / (i + 1);
+            my += (y[i] - my) / (i + 1);
+            tt += dt * (t[i] - mt);
+            ty += dt * (y[i] - my);
+        }
+        if (!(tt > 0)) return false;
+        const double slope = ty / tt;
+        // A delayed step beats a straight line too. Compare against two
+        // constant levels split at the largest rise, on these same samples.
+        double sse = 0, level = 0, step_sse = 0;
+        for (std::size_t i = 0; i < t.size(); ++i) {
+            const double residual = (y[i] - my) - slope * (t[i] - mt);
+            sse += residual * residual;
+            const double delta = y[i] - level;
+            level += delta / (i < edge ? i + 1 : i - edge + 1);
+            step_sse += delta * (y[i] - level);
+        }
+        linear_loss += sse / t.size();
+        step_loss += step_sse / t.size();
+        residual_dof += t.size() - 2;
+    }
+    // Engineering signal-to-noise check, not a confidence interval. Use
+    // cycle-weighted losses just as in evaluate_charge.
+    return residual_dof > 1 && std::isfinite(linear_loss) && step_loss / traces.size() > exponential_loss &&
+           linear_loss / traces.size() > exponential_loss * (1 + 9. / (residual_dof - 1));
+}
+
 bool fit_charge(const std::vector<ChargeTrace>& traces, EstimatedResult& result) {
     if (traces.empty()) return false;
     double span = std::numeric_limits<double>::infinity();
