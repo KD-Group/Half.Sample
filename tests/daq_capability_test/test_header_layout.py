@@ -320,10 +320,13 @@ class HeaderLayoutTest(unittest.TestCase):
         offline = source.split("voidto_process()", 1)[1].split("voidclear_measure_data()", 1)[0]
 
         self.assertIn(
-            "Global::result.success=true;success=Processor::validate_finite_result(Global::config,Global::result)",
+            "Global::result.success=true;success=Processor::validate_finite_result(acquired,Global::result)",
             online,
         )
+        self.assertIn("Config::SamplingConfigacquired=Global::config;", online)
+        self.assertIn("Processor::estimate(acquired,Global::result)", online)
         self.assertLess(online.index("Processor::estimate"), online.index("Processor::validate_finite_result"))
+        self.assertLess(online.index("Processor::validate_finite_result"), online.index("measuring.store(false"))
         self.assertIn(
             "pending_result.success=true;success=Processor::validate_finite_result(pending_config,pending_result)",
             offline,
