@@ -154,7 +154,7 @@ fn reads_measured_wave_and_fit_from_one_persistent_real_session() {
     assert_eq!(commands.matches("get_sampler").count(), 1);
     assert_eq!(
         commands
-            .matches("to_measure 1 0.05 False 0.1 100 10 independent_cycle")
+            .matches("to_measure 1 0.05 False 0.125 100 10 independent_cycle")
             .count(),
         2
     );

@@ -117,6 +117,27 @@ def test_raw_time_multicycle_uses_all_cycles(client):
     assert len(r.wave) == 50
 
 
+@pytest.mark.parametrize("hz,points", [(.125, 80), (.1, 100)])
+@pytest.mark.parametrize("threshold,cycles", [(.1, 1), (.1, 32), (.125, 3), (.125, 64)])
+def test_limited_grid_survives_dump_and_replay(client, tmp_path, hz, points, threshold, cycles):
+    for key, value in (("mock_phase_offset", 0), ("mock_noise", 0), ("mock_tau", 500000),
+                       ("mock_v0", .12), ("mock_v_inf", .146484)):
+        client.set_sampler_value(key, value)
+    path = tmp_path / "limited.txt"
+    client.dump(str(path), cycles, hz, False, threshold, 100, 10, "independent_cycle", extra_seconds=30)
+    deadline = time.monotonic() + 15
+    while client.is_measuring:
+        assert time.monotonic() < deadline
+        time.sleep(.01)
+    assert "target_points={}".format(points) in path.read_text(encoding="ascii").splitlines()
+    client.process(str(path), "independent_cycle")
+    r = client.query()
+    assert r.success and r.acquisition_mode == "instant_ai", r.message
+    assert r.instant_ai_complete_waveforms >= cycles
+    assert r.tau == pytest.approx(500000, rel=.01)
+    assert r.fit_v_inf == pytest.approx(.146484, abs=.001)
+
+
 def test_one_jump_followed_by_a_plateau_is_not_a_tau(client):
     client.set_sampler_value("mock_tau", 100)
     client.measure(1, .05, False, .1, 100, 10)

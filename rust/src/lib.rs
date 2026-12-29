@@ -99,14 +99,10 @@ impl SamplingParams {
             averages,
             waveform_mode: WaveformMode::ThresholdAccumulation,
             save_raw: false,
-            instant_threshold_hz: 0.1,
+            instant_threshold_hz: 0.125,
             instant_target_points: 100,
             instant_max_poll_hz: 10.0,
         }
-    }
-
-    fn instant(&self) -> bool {
-        self.instant_threshold_hz > 0.0 && self.frequency_hz <= self.instant_threshold_hz
     }
 
     fn instant_duration_seconds(&self) -> f64 {

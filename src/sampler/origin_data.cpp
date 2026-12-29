@@ -367,6 +367,7 @@ bool load_v2(std::istream& input, Config::SamplingConfig& config, Result::Sampli
     Config::SamplingConfig loaded_config = config;
     if (!loaded_config.update(waveforms, frequency, frequency, points, max_polling,
                               config.waveform_processing_mode) ||
+        loaded_config.instant_ai_target_points_per_waveform != points ||
         !close_enough(planned_duration, loaded_config.instant_ai_planned_duration_seconds)) return false;
 
     Sampler::InstantAi::TimedReadings readings;
@@ -414,7 +415,8 @@ bool load_v1(std::istream& input, Config::SamplingConfig& config, Result::Sampli
 
     Config::SamplingConfig loaded_config = config;
     if (!loaded_config.update(waveforms, frequency, frequency, points, 10.0,
-                              config.waveform_processing_mode)) return false;
+                              config.waveform_processing_mode) ||
+        loaded_config.instant_ai_target_points_per_waveform != points) return false;
     std::vector<Sampler::InstantAi::TimedWaveform> loaded_waveforms(static_cast<std::size_t>(waveforms));
     std::vector<double> voltages;
     std::string row;

@@ -59,7 +59,21 @@ void test_sampling_config() {
     assert(std::abs(config.instant_ai_polling_frequency - 5.0) < 1e-9);
     assert(config.instant_ai_planned_readings == 401);
 
-    assert(!config.update(1, 0.05, 0.1, 100, 9.9));
+    assert(config.update(32, .125, .1, 100, 10));
+    assert(config.is_instant() && config.waveform_length == 80);
+    assert(config.instant_ai_planned_readings == 2641);
+    assert(config.update(1, .125, .125, 100, 10, "independent_cycle"));
+    assert(config.is_instant() && config.instant_ai_target_points_per_waveform == 80);
+    assert(config.update(1, .12, .1, 100, 10));
+    assert(config.is_instant() && config.waveform_length == 83);
+    assert(config.update(1, .1, .125, 100, 10));
+    assert(config.is_instant() && config.waveform_length == 100);
+    assert(config.update(1, .5, .1, 100, 10) && !config.is_instant());
+    assert(config.update(32, .5, .1, 100, 10) && config.is_instant());
+    assert(config.waveform_length == 20);
+    assert(!config.update(32, .5, .1, 100, 9.9));
+    assert(!config.update(1, .125, .1, 100, 2.4));
+    assert(!config.update(1, .05, .1, 100, 1.9));
     assert(!config.update(1, 0.05, 0.1, 19, 10.0));
     assert(config.update(1, 0.05, 0.100000000000005, 100, 10.0));
 

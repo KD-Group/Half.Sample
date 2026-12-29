@@ -1,6 +1,6 @@
 use crate::{SamplingError, SamplingParams, WaveformMode};
 
-// Mirror SamplingConfig::update and constant.hpp in Half.Sample 0.1.27.
+// Mirror SamplingConfig::update and constant.hpp, including the two-period margin.
 const MAX_SAMPLING_POINTS: u64 = 16_000_000;
 const MAX_BUFFERED_POINTS: u64 = 40_000_000;
 const MAX_RECONSTRUCTION_CELLS: u64 = 4_000_000;
@@ -17,8 +17,7 @@ pub fn validate_instant_settings(
         || max_poll_hz <= 0.0
         || target_points > i32::MAX as u32
         || (threshold_hz > 0.0
-            && (target_points < 20
-                || threshold_hz * f64::from(target_points) > max_poll_hz + 1e-12))
+            && (target_points < 20 || threshold_hz * 20.0 > max_poll_hz + 1e-12))
     {
         return Err(SamplingError::Configuration(
             "请检查工程设置中的即时采集阈值、每周期目标点数和最大轮询频率".into(),
@@ -28,6 +27,12 @@ pub fn validate_instant_settings(
 }
 
 impl SamplingParams {
+    pub(crate) fn instant(&self) -> bool {
+        self.instant_threshold_hz > 0.0
+            && (self.frequency_hz <= self.instant_threshold_hz.max(0.125)
+                || (self.frequency_hz < 10.0 && self.validate_buffered_capacity().is_err()))
+    }
+
     pub fn validate(&self) -> Result<(), SamplingError> {
         if !self.frequency_hz.is_finite() || self.frequency_hz <= 0.0 {
             return Err(SamplingError::Configuration(
@@ -54,8 +59,15 @@ impl SamplingParams {
     fn validate_instant_capacity(&self) -> Result<(), SamplingError> {
         let seconds = self.instant_duration_seconds();
         Self::duration(seconds)?;
-        let poll_hz = (self.frequency_hz * f64::from(self.instant_target_points))
-            .min(self.instant_max_poll_hz);
+        let points = ((self.instant_max_poll_hz + 1e-12) / self.frequency_hz)
+            .floor()
+            .min(f64::from(self.instant_target_points));
+        if points < 20.0 {
+            return Err(SamplingError::Configuration(
+                "缓冲容量不足且当前轮询上限无法保证每周期 20 点".into(),
+            ));
+        }
+        let poll_hz = (self.frequency_hz * points).min(self.instant_max_poll_hz);
         let readings = (seconds * poll_hz).round() + 1.0;
         if !(1e6 / poll_hz).is_finite() || !(1.0..=MAX_SAMPLING_POINTS as f64).contains(&readings) {
             return Err(SamplingError::Configuration(

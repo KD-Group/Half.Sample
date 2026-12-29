@@ -27,13 +27,14 @@ bool SamplingConfig::update(int waveforms, double frequency, double instant_thre
     if (instant_threshold > 0 &&
         (instant_target_points < 20 || !std::isfinite(instant_max_reliable_polling_hz) ||
          instant_max_reliable_polling_hz <= 0 ||
-         instant_threshold * instant_target_points >
+         instant_threshold * 20 >
              instant_max_reliable_polling_hz + 1e-12)) {
         return false;
     }
 
-    const AcquisitionMode requested_mode =
-        instant_threshold > 0 && frequency <= instant_threshold ? AcquisitionMode::Instant : AcquisitionMode::Buffered;
+    // Even two nominal periods leave no margin for confirming the last edge at 0.125 Hz.
+    const double boundary = 2.0 * Constant::MinSamplingFrequency / Constant::MaxSamplingPoints;
+    bool use_instant = instant_threshold > 0 && frequency <= std::max(instant_threshold, boundary);
     double instant_polling_frequency = 0.0;
     double instant_planned_duration_seconds = 0.0;
     std::size_t instant_planned_readings = 0;
@@ -44,25 +45,7 @@ bool SamplingConfig::update(int waveforms, double frequency, double instant_thre
     int buffered_waveforms_per_sample = 0;
     int buffered_sampling_time = 0;
 
-    if (requested_mode == AcquisitionMode::Instant) {
-        instant_polling_frequency = std::min(frequency * instant_target_points, instant_max_reliable_polling_hz);
-        instant_planned_duration_seconds = (waveforms + 1.0) / frequency;
-        const double instant_sampling_interval = 1e6 / instant_polling_frequency;
-        const double unrounded_reading_count = instant_planned_duration_seconds * instant_polling_frequency;
-        const double rounded_reading_count = std::round(unrounded_reading_count) + 1.0;
-        if (!std::isfinite(instant_polling_frequency) || instant_polling_frequency <= 0 ||
-            !std::isfinite(instant_planned_duration_seconds) || instant_planned_duration_seconds <= 0 ||
-            !std::isfinite(instant_sampling_interval) || instant_sampling_interval <= 0 ||
-            !std::isfinite(rounded_reading_count) || rounded_reading_count < 1 ||
-            rounded_reading_count > Constant::MaxSamplingPoints) {
-            return false;
-        }
-        instant_planned_readings = static_cast<std::size_t>(std::llround(unrounded_reading_count)) + 1;
-        const std::size_t reconstruction_rows = static_cast<std::size_t>(waveforms) + 1;
-        if (reconstruction_rows > Constant::MaxInstantAiReconstructionCells / instant_planned_readings) {
-            return false;
-        }
-    } else {
+    if (!use_instant) {
         buffered_sampling_frequency = frequency >= Constant::HighSpeedSamplingThreshold
             ? Constant::MaxSamplingFrequency
             : Constant::MinSamplingFrequency;
@@ -89,12 +72,37 @@ bool SamplingConfig::update(int waveforms, double frequency, double instant_thre
         const long long sampling_time_value =
             (static_cast<long long>(waveforms) + buffered_waveforms_per_sample - 1LL) /
             buffered_waveforms_per_sample;
-        if (sampling_time_value < 1 || sampling_time_value > INT_MAX ||
-            static_cast<long long>(buffered_sampling_length) * sampling_time_value >
-                Constant::MaxBufferSize) {
+        if (sampling_time_value < 1 || sampling_time_value > INT_MAX) return false;
+        if (buffered_sampling_length * sampling_time_value > Constant::MaxBufferSize) {
+            if (instant_threshold == 0 || frequency >= Constant::HighSpeedSamplingThreshold) return false;
+            use_instant = true;
+        } else {
+            buffered_sampling_time = static_cast<int>(sampling_time_value);
+        }
+    }
+
+    if (use_instant) {
+        // Use the same integer grid for polling, reconstruction, extensions and dump/replay.
+        const double available = std::floor((instant_max_reliable_polling_hz + 1e-12) / frequency);
+        if (available < 20) return false;
+        if (available < instant_target_points) instant_target_points = static_cast<int>(available);
+        instant_polling_frequency = std::min(frequency * instant_target_points, instant_max_reliable_polling_hz);
+        instant_planned_duration_seconds = (waveforms + 1.0) / frequency;
+        const double instant_sampling_interval = 1e6 / instant_polling_frequency;
+        const double unrounded_reading_count = instant_planned_duration_seconds * instant_polling_frequency;
+        const double rounded_reading_count = std::round(unrounded_reading_count) + 1.0;
+        if (!std::isfinite(instant_polling_frequency) || instant_polling_frequency <= 0 ||
+            !std::isfinite(instant_planned_duration_seconds) || instant_planned_duration_seconds <= 0 ||
+            !std::isfinite(instant_sampling_interval) || instant_sampling_interval <= 0 ||
+            !std::isfinite(rounded_reading_count) || rounded_reading_count < 1 ||
+            rounded_reading_count > Constant::MaxSamplingPoints) {
             return false;
         }
-        buffered_sampling_time = static_cast<int>(sampling_time_value);
+        instant_planned_readings = static_cast<std::size_t>(std::llround(unrounded_reading_count)) + 1;
+        const std::size_t reconstruction_rows = static_cast<std::size_t>(waveforms) + 1;
+        if (reconstruction_rows > Constant::MaxInstantAiReconstructionCells / instant_planned_readings) {
+            return false;
+        }
     }
 
     number_of_waveforms = waveforms;
@@ -106,7 +114,7 @@ bool SamplingConfig::update(int waveforms, double frequency, double instant_thre
     instant_ai_polling_frequency = instant_polling_frequency;
     instant_ai_planned_duration_seconds = instant_planned_duration_seconds;
     instant_ai_planned_readings = instant_planned_readings;
-    acquisition_mode = requested_mode;
+    acquisition_mode = use_instant ? AcquisitionMode::Instant : AcquisitionMode::Buffered;
 
     if (is_instant()) {
         sampling_frequency = instant_ai_polling_frequency;

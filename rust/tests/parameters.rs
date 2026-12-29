@@ -8,6 +8,22 @@ fn rejection(params: SamplingParams) -> String {
 }
 
 #[test]
+fn instant_grid_respects_rate_and_capacity_even_with_old_threshold() {
+    for threshold in [0.1, 0.125] {
+        let mut params = SamplingParams::new(0.125, 32);
+        params.instant_threshold_hz = threshold;
+        params.waveform_mode = WaveformMode::IndependentCycle;
+        assert!(params.validate().is_ok());
+        params.frequency_hz = 0.5;
+        assert!(params.validate().is_ok());
+        params.instant_max_poll_hz = 9.9;
+        assert!(rejection(params.clone()).contains("轮询"));
+        params.averages = 1;
+        assert!(params.validate().is_ok());
+    }
+}
+
+#[test]
 fn buffered_limits_use_the_speed_threshold_and_complete_batches() {
     for mode in [
         WaveformMode::ThresholdAccumulation,

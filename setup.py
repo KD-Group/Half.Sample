@@ -66,7 +66,7 @@ class WindowsWheel(bdist_wheel):
 
 setup(
     name='half_sample',
-    version='0.1.31',
+    version='0.1.32',
     author='kunde',
     author_email='gzkunde@163.com',
     description='sample data and analysis',
