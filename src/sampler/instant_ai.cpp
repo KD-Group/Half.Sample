@@ -376,16 +376,19 @@ ReconstructionResult reconstruct_continuous(const TimedReadings& input, int requ
             [](const TimedReading& r, double t) { return r.actual_seconds < t; });
         const int baseline_points = std::min(10, std::max(5, target_points / 10));
         double pre = 0;
+        Vector baseline_samples;
         int used = 0;
         for (auto it = first; it != readings.begin() && used < baseline_points;) {
             --it;
             if (it->voltage >= upper || rise - it->actual_seconds > theoretical_period * 0.25) break;
             if (it->voltage > lower) continue;  // between thresholds: not the low level
+            baseline_samples.push_back(it->voltage);
             pre += it->voltage;
             ++used;
         }
         ChargeTrace trace;
         if (used) {
+            trace.baseline.swap(baseline_samples);
             pre /= used;
             std::size_t duplicates = 0;
             for (auto it = first; it != readings.end() && it->actual_seconds < next; ++it) {

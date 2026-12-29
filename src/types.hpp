@@ -11,6 +11,7 @@ typedef std::shared_ptr<Vector> VectorPtr;
 struct ChargeTrace {
     Vector time_us;
     Vector voltage;
+    Vector baseline;
 };
 
 struct Waveform {

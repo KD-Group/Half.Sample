@@ -219,7 +219,9 @@ std::size_t buffered_sample_count(const Config::SamplingConfig& config) {
     const std::size_t per_sample = static_cast<std::size_t>(config.sampling_length_per_sample);
     const std::size_t times = static_cast<std::size_t>(config.sampling_time);
     const std::size_t limit = static_cast<std::size_t>(Constant::MaxBufferSize);
-    return times <= limit / per_sample ? per_sample * times : 0;
+    if (times > limit / per_sample || config.supplemental_batches < 0 || config.supplemental_batches > 7)
+        return 0;
+    return config.buffered_count() <= limit ? config.buffered_count() : 0;
 }
 
 bool valid_dump_source(const Config::SamplingConfig& config, const Result::SamplingResult& result) {
@@ -475,6 +477,43 @@ bool load_buffered(std::istream& input, Config::SamplingConfig& config, Result::
     result.resultWave.assign(static_cast<std::size_t>(std::max(0, config.valid_length)), 0.0);
     return true;
 }
+// The envelope is opt-in. V2 readings keep their original timestamps;
+// buffered data keeps exact batch boundaries, including the reserve period.
+bool load_adaptive(std::istream& input, Config::SamplingConfig& config, Result::SamplingResult& result) {
+    std::string line, kind, mode, reason, trailing;
+    int requested, extra;
+    double frequency, used;
+    if (!read_required_line(input, line)) return false;
+    std::istringstream fields(line);
+    fields.imbue(std::locale::classic());
+    if (!(fields >> kind >> requested >> frequency >> mode >> extra >> used >> reason) ||
+        fields >> trailing || requested < 1 || requested > Constant::MaxSamplingPoints ||
+        !std::isfinite(frequency) || frequency <= 0 || frequency >= Constant::HighSpeedSamplingThreshold ||
+        (mode != "independent_cycle" && mode != "threshold_accumulation") ||
+        extra < 0 || extra > 7 || !std::isfinite(used) || used < 0 || used > 3600.000001 ||
+        reason.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") != std::string::npos) return false;
+    config.extra_seconds = 0;
+    config.auto_mode = false;
+    config.waveform_processing_mode = mode;
+    config.supplemental_batches = 0;
+    if (kind == "instant") {
+        if (!read_required_line(input, line) || line != instant_v2_marker ||
+            !load_v2(input, config, result) || config.number_of_waveforms != requested + extra ||
+            !close_enough(config.emitting_frequency, frequency) || !close_enough(used, extra / frequency))
+            return false;
+    } else if (kind == "buffered") {
+        if (!config.update(requested, frequency, 0, 100, 10, mode)) return false;
+        config.supplemental_batches = extra;
+        if ((extra && 2LL * config.waveform_length > Constant::MaxSamplingPoints) ||
+            !close_enough(used, extra * 2. * config.waveform_length / config.sampling_frequency)) return false;
+        config.number_of_waveforms += extra;
+        if (!load_buffered(input, config, result)) return false;
+    } else return false;
+    result.extra_cycles = extra;
+    result.extra_seconds_used = used;
+    result.stop_reason = reason;
+    return true;
+}
 } // namespace
 
 namespace Sampler {
@@ -489,6 +528,14 @@ bool Sampler::dump_origin_data(const Config::SamplingConfig& config, Result::Sam
     if (!open_output(temporary_path, output)) {
         remove_path(temporary_path);
         return fail_dump(result);
+    }
+    if (config.adaptive()) {
+        output << "#HALF_SAMPLE_ADAPTIVE_V1\n" << (config.is_instant() ? "instant" : "buffered")
+               << ' ' << config.number_of_waveforms - result.extra_cycles << ' ';
+        write_number(output, config.emitting_frequency);
+        output << ' ' << config.waveform_processing_mode << ' ' << result.extra_cycles << ' ';
+        write_number(output, result.extra_seconds_used);
+        output << ' ' << (result.stop_reason.empty() ? "offline" : result.stop_reason) << '\n';
     }
     if (config.is_instant()) {
         output << instant_v2_marker << '\n' << "emitting_frequency=";
@@ -553,7 +600,8 @@ bool Sampler::load_origin_data(Config::SamplingConfig& config, Result::SamplingR
             set_load_error(result);
             return false;
         }
-        if (first_line == instant_v2_marker) loaded = load_v2(input, config, result);
+        if (first_line == "#HALF_SAMPLE_ADAPTIVE_V1") loaded = load_adaptive(input, config, result);
+        else if (first_line == instant_v2_marker) loaded = load_v2(input, config, result);
         else if (first_line == instant_v1_marker) loaded = load_v1(input, config, result);
     } else if (input.peek() != std::char_traits<char>::eof()) {
         loaded = load_buffered(input, config, result);

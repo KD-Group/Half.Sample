@@ -5,6 +5,8 @@
 #include <limits>
 #include "../constant.hpp"
 #include "mock_sampler.hpp"
+#include "adaptive_capture.hpp"
+#include <random>
 
 namespace Sampler {
 
@@ -45,10 +47,14 @@ bool MockSampler::sample(const Config::SamplingConfig& config, Result::SamplingR
         result.instant_ai_readings.clear();
         result.instant_ai_format_version = 2;
         std::vector<double>().swap(result.totalSamplingBuffer);
-        const auto schedule = InstantAi::build_continuous_schedule(
+        auto schedule = InstantAi::build_continuous_schedule(
             config.emitting_frequency, config.number_of_waveforms, config.instant_ai_target_points_per_waveform,
             config.instant_ai_max_reliable_polling_hz);
-        for (double planned : schedule.planned_seconds) {
+        AdaptiveCapture capture;
+        std::mt19937 noise(3101);
+        for (std::size_t index = 0; ; ++index) {
+            if (index == schedule.planned_seconds.size() && !capture.extend(config, result, schedule)) break;
+            const double planned = schedule.planned_seconds[index];
             if (result.progress.cancel_requested.load(std::memory_order_acquire)) {
                 result.error_code = Error::USER_CANCELLED;
                 result.cancelled = true;
@@ -77,6 +83,7 @@ bool MockSampler::sample(const Config::SamplingConfig& config, Result::SamplingR
                                std::exp((0.5 / config.emitting_frequency * 1e6 - time_us) / -mock_tau);
                 }
             }
+            if (config.adaptive()) voltage += (noise() / double(noise.max()) - .5) * mock_noise;
             result.instant_ai_readings.push_back({planned, planned, voltage});
             result.progress.successful_reads.fetch_add(1);
             result.progress.update_elapsed(planned);
@@ -91,7 +98,8 @@ bool MockSampler::sample(const Config::SamplingConfig& config, Result::SamplingR
     auto buffer = result.totalSamplingBuffer.data();
     const int transition_length = 5;
     for (std::size_t i = 0; i < result.totalSamplingBuffer.size(); ++i) {
-        const int point = static_cast<int>(i % static_cast<std::size_t>(config.waveform_length));
+        const int start = config.adaptive() ? static_cast<int>(mock_phase_offset * config.waveform_length) : 0;
+        const int point = static_cast<int>((i + start) % static_cast<std::size_t>(config.waveform_length));
         if (point < transition_length) {
             buffer[i] = point * mock_v0 / transition_length;
         } else if (point < config.waveform_length / 2) {
@@ -112,7 +120,7 @@ bool MockSampler::sample(const Config::SamplingConfig& config, Result::SamplingR
     }
 
     // random noise
-    srand(time(nullptr));
+    if (!config.adaptive()) srand(time(nullptr));
     for (std::size_t i = 0; i < result.totalSamplingBuffer.size(); ++i) {
         buffer[i] += (rand() / double(RAND_MAX) - 0.5) * mock_noise;
     }

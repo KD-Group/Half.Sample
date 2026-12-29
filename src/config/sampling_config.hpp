@@ -34,6 +34,13 @@ struct SamplingConfig {
 
     bool auto_mode = false;
     bool motion_risk = false;
+    int extra_seconds = -1; // -1: legacy, 0: adaptive fit without extending acquisition
+    int supplemental_batches = 0; // each additional buffered acquisition holds two periods
+    std::size_t buffered_count() const {
+        return static_cast<std::size_t>(sampling_time) * sampling_length_per_sample +
+               static_cast<std::size_t>(supplemental_batches) * 2 * waveform_length;
+    }
+    bool adaptive() const;
 
     std::string waveform_processing_mode = "threshold_accumulation";
 

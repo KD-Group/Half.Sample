@@ -37,6 +37,10 @@ def _is_source_checkout():
 
 class Sampler:
     @property
+    def supports_adaptive_fit(self):
+        return getattr(self.communicate("is_measuring"), "supports_adaptive_fit", False) is True
+
+    @property
     def supports_motion_risk(self):
         # The working directory can override the bundled executable.
         return getattr(self.communicate("is_measuring"), "supports_motion_risk", False) is True
@@ -140,34 +144,46 @@ class Sampler:
                 instant_ai_frequency_threshold: float = 0.0,
                 instant_ai_target_points_per_waveform: int = 100,
                 instant_ai_max_reliable_polling_hz: float = 10.0,
-                waveform_processing_mode: str = "threshold_accumulation", motion_risk: bool = False) -> Result:
+                waveform_processing_mode: str = "threshold_accumulation", motion_risk: bool = False,
+                extra_seconds=None) -> Result:
         command = "to_measure {} {:.12g} {}".format(number_of_waveforms, emitting_frequency, auto_mode)
-        if (motion_risk or instant_ai_frequency_threshold != 0.0 or instant_ai_target_points_per_waveform != 100 or
+        if (extra_seconds is not None or motion_risk or instant_ai_frequency_threshold != 0.0 or
+                instant_ai_target_points_per_waveform != 100 or
                 instant_ai_max_reliable_polling_hz != 10.0 or waveform_processing_mode != "threshold_accumulation"):
             command += " {:.12g} {} {:.12g}".format(
                 instant_ai_frequency_threshold, instant_ai_target_points_per_waveform,
                 instant_ai_max_reliable_polling_hz)
-            if motion_risk or waveform_processing_mode != "threshold_accumulation":
+            if extra_seconds is not None or motion_risk or waveform_processing_mode != "threshold_accumulation":
                 command += " {}".format(waveform_processing_mode)
             if motion_risk:
                 command += " motion_risk"
+            if extra_seconds is not None:
+                if motion_risk or auto_mode or type(extra_seconds) is not int or not 0 <= extra_seconds <= 3600:
+                    raise ValueError("adaptive requires fixed sampling and a budget of 0..3600 seconds")
+                command += " adaptive {}".format(extra_seconds)
         return self.communicate(command)
 
     def dump(self, filename: str, number_of_waveforms: int, emitting_frequency: float,
              auto_mode: bool = False, instant_ai_frequency_threshold: float = 0.0,
              instant_ai_target_points_per_waveform: int = 100,
              instant_ai_max_reliable_polling_hz: float = 10.0,
-             waveform_processing_mode: str = "threshold_accumulation", motion_risk: bool = False) -> Result:
+             waveform_processing_mode: str = "threshold_accumulation", motion_risk: bool = False,
+             extra_seconds=None) -> Result:
         command = "to_dump {} {} {:.12g} {}".format(filename, number_of_waveforms, emitting_frequency, auto_mode)
-        if (motion_risk or instant_ai_frequency_threshold != 0.0 or instant_ai_target_points_per_waveform != 100 or
+        if (extra_seconds is not None or motion_risk or instant_ai_frequency_threshold != 0.0 or
+                instant_ai_target_points_per_waveform != 100 or
                 instant_ai_max_reliable_polling_hz != 10.0 or waveform_processing_mode != "threshold_accumulation"):
             command += " {:.12g} {} {:.12g}".format(
                 instant_ai_frequency_threshold, instant_ai_target_points_per_waveform,
                 instant_ai_max_reliable_polling_hz)
-            if motion_risk or waveform_processing_mode != "threshold_accumulation":
+            if extra_seconds is not None or motion_risk or waveform_processing_mode != "threshold_accumulation":
                 command += " {}".format(waveform_processing_mode)
             if motion_risk:
                 command += " motion_risk"
+            if extra_seconds is not None:
+                if motion_risk or auto_mode or type(extra_seconds) is not int or not 0 <= extra_seconds <= 3600:
+                    raise ValueError("adaptive requires fixed sampling and a budget of 0..3600 seconds")
+                command += " adaptive {}".format(extra_seconds)
         return self.communicate(command)
 
     def process(self, filename: str, waveform_processing_mode: str = None, motion_risk: bool = False) -> Result:

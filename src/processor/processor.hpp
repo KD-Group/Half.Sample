@@ -11,7 +11,7 @@ bool align(const Config::SamplingConfig& config, Result::SamplingResult& result)
 
 bool summation(const Config::SamplingConfig& config, Result::SamplingResult& result);
 
-bool estimate(const Config::SamplingConfig& config, Result::SamplingResult& result);
+bool estimate(const Config::SamplingConfig& config, Result::SamplingResult& result, bool preview = false);
 
 bool validate_finite_result(const Config::SamplingConfig& config, Result::SamplingResult& result);
 

@@ -2,10 +2,23 @@
 #define ESTIMATE_HPP
 
 #include "../types.hpp"
+#include <string>
 
 namespace Estimate {
 
+struct Quality {
+    std::string fit_quality = "invalid";
+    bool needs_longer_window = false;
+    bool window_bias = false;
+    double tau_low = -1, tau_high = -1;
+    double fit_v_inf_low = -1, fit_v_inf_high = -1;
+    double tau_uncertainty = -1, v_inf_uncertainty = -1;
+    double fit_start_us = 0, fit_end_us = 0;
+    int fit_cycles = 0;
+};
+
 struct EstimatedResult {
+    Quality quality;
     double tau{};
     double w{}, b{};
     double loss{};
@@ -25,6 +38,12 @@ struct EstimatedResult {
 };
 
 EstimatedResult one_third_search(const Waveform& wave);
+
+bool evaluate_charge(const std::vector<ChargeTrace>& traces, double tau, EstimatedResult& fit,
+                     bool check_direction = false, Vector* offsets = nullptr, Vector* slopes = nullptr,
+                     double* inverse = nullptr);
+
+bool fit_adaptive(const std::vector<ChargeTrace>& traces, EstimatedResult& result, bool preview = false);
 
 bool fit_charge(const std::vector<ChargeTrace>& traces, EstimatedResult& result);
 

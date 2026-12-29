@@ -72,6 +72,9 @@ struct SamplingResult {
           resultWave(allocate_buffers ? static_cast<std::size_t>(Constant::MaxBufferSize / 16) : 0u, 0.0) {}
 
     SamplingProgress progress;
+    int extra_cycles = 0;
+    double extra_seconds_used = 0;
+    std::string stop_reason;
     std::vector<double> totalSamplingBuffer;
     std::vector<double> resultWave;
     std::vector<ChargeTrace> charges;

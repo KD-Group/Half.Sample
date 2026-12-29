@@ -1,4 +1,5 @@
 #include "instant_acquisition.hpp"
+#include "adaptive_capture.hpp"
 
 #include "../constant.hpp"
 #include <algorithm>
@@ -46,16 +47,22 @@ bool cancel(InstantAcquisitionPlatform& platform, Result::SamplingResult& result
 }
 } // namespace
 
-bool run_continuous_acquisition(const ContinuousSchedule& schedule, int target_cycles,
-                                InstantAcquisitionPlatform& platform, Result::SamplingResult& result) {
+bool run_continuous_acquisition(const ContinuousSchedule& original, int target_cycles,
+                                InstantAcquisitionPlatform& platform, Result::SamplingResult& result,
+                                const Config::SamplingConfig* config) {
+    ContinuousSchedule schedule = original;
+    AdaptiveCapture capture;
     result.instant_ai_waveforms.clear();
     result.instant_ai_readings.clear();
     result.instant_ai_format_version = 2;
     result.instant_ai_readings.reserve(schedule.planned_seconds.size());
-    const double deadline = schedule.duration_seconds + std::max(1.0, schedule.duration_seconds * 0.1);
-    CycleTracker cycles(target_cycles);
+    CycleTracker cycles(target_cycles + (config && config->adaptive() ? 7 : 0));
     double previous_planned = 0.0;
-    for (double planned : schedule.planned_seconds) {
+    for (std::size_t i = 0; ; ++i) {
+        if (i == schedule.planned_seconds.size() &&
+            (!config || !capture.extend(*config, result, schedule))) break;
+        const double planned = schedule.planned_seconds[i];
+        const double deadline = schedule.duration_seconds + std::max(1.0, schedule.duration_seconds * 0.1);
         if (result.progress.cancel_requested.load(std::memory_order_acquire) || !platform.wait_until(planned) ||
             result.progress.cancel_requested.load(std::memory_order_acquire))
             return cancel(platform, result);

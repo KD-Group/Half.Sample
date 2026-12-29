@@ -2,6 +2,7 @@
 #define INSTANT_ACQUISITION_HPP
 
 #include "instant_ai.hpp"
+#include "../config/sampling_config.hpp"
 #include "../result/sampling_result.hpp"
 
 namespace Sampler {
@@ -17,7 +18,8 @@ class InstantAcquisitionPlatform {
 };
 
 bool run_continuous_acquisition(const ContinuousSchedule& schedule, int target_cycles,
-                                InstantAcquisitionPlatform& platform, Result::SamplingResult& result);
+                                InstantAcquisitionPlatform& platform, Result::SamplingResult& result,
+                                const Config::SamplingConfig* config = nullptr);
 
 } // namespace InstantAi
 } // namespace Sampler

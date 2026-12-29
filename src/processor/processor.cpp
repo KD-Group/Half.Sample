@@ -218,15 +218,19 @@ bool summation(const Config::SamplingConfig& config, Result::SamplingResult& res
         const std::size_t configured_batches = config.sampling_time > 0
             ? static_cast<std::size_t>(config.sampling_time)
             : 1u;
-        for (std::size_t batch = 0; batch < configured_batches; ++batch) {
+        for (std::size_t batch = 0; batch < configured_batches + config.supplemental_batches; ++batch) {
             if (result.independent_cycle_accumulator.size() >=
                 static_cast<std::size_t>(config.number_of_waveforms))
                 break;
-            const std::size_t begin = batch * block_size;
+            const bool extra = batch >= configured_batches;
+            const std::size_t width = extra ? 2 * config.waveform_length : block_size;
+            const std::size_t begin = extra ? configured_batches * block_size + (batch - configured_batches) * width
+                                            : batch * block_size;
             if (begin >= result.totalSamplingBuffer.size()) break;
-            const std::size_t end = std::min(begin + block_size, result.totalSamplingBuffer.size());
-            const int remaining = config.number_of_waveforms -
+            const std::size_t end = std::min(begin + width, result.totalSamplingBuffer.size());
+            const int remaining = extra ? 1 : config.number_of_waveforms - config.supplemental_batches -
                 static_cast<int>(result.independent_cycle_accumulator.size());
+            if (remaining <= 0) continue;
             auto independent = extract_independent_cycles(
                 result.totalSamplingBuffer, begin, end,
                 static_cast<int>(config.sampling_frequency),
@@ -318,10 +322,13 @@ bool summation(const Config::SamplingConfig& config, Result::SamplingResult& res
     bool under_lower_bound = false;
     const bool timed = config.emitting_frequency < Constant::HighSpeedSamplingThreshold &&
                        !config.auto_mode && !config.motion_risk;
-    const std::size_t block = config.sampling_length_per_sample > 0
+    const std::size_t initial_block = config.sampling_length_per_sample > 0
         ? static_cast<std::size_t>(config.sampling_length_per_sample) : result.totalSamplingBuffer.size();
     for (int i = Constant::CroppedLength; i < result.totalSamplingBuffer.size(); i++) {
-        const std::size_t offset = static_cast<std::size_t>(i) % block;
+        const auto initial_length = config.sampling_time * initial_block;
+        const bool extra = config.supplemental_batches && i >= initial_length;
+        const auto block = extra ? 2 * config.waveform_length : initial_block;
+        const std::size_t offset = (static_cast<std::size_t>(i) - (extra ? initial_length : 0)) % block;
         if (timed && offset < Constant::CroppedLength) {
             under_lower_bound = false; // independent acquisition, unknown gap and phase
             continue;
@@ -451,12 +458,14 @@ Waveform average(const Config::SamplingConfig& config, Result::SamplingResult& r
     return {merged_wave, interval, rapid_decline_point_idx};
 }
 
-bool estimate(const Config::SamplingConfig& config, Result::SamplingResult& result) {
+bool estimate(const Config::SamplingConfig& config, Result::SamplingResult& result, bool preview) {
     if (!config.auto_mode && !config.motion_risk && !result.charges.empty() &&
         config.emitting_frequency < Constant::HighSpeedSamplingThreshold) {
         for (auto& trace : result.charges)
             trim_discharge(trace, result.maximum - result.minimum);
-        const bool valid = Estimate::fit_charge(result.charges, result.estimate);
+        const bool valid = config.adaptive() ? Estimate::fit_adaptive(result.charges, result.estimate, preview)
+                                             : Estimate::fit_charge(result.charges, result.estimate);
+        if (preview) return valid;
         const auto& first = result.charges.front();
         // A single cycle can be plotted at its real, possibly nonuniform times.
         // For multiple cycles, average for display only on the first time grid.

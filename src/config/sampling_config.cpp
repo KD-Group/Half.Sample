@@ -8,6 +8,11 @@
 
 namespace Config {
 
+bool SamplingConfig::adaptive() const {
+    return extra_seconds >= 0 && !auto_mode && !motion_risk &&
+           emitting_frequency < Constant::HighSpeedSamplingThreshold;
+}
+
 bool SamplingConfig::update(int waveforms, double frequency, double instant_threshold, int instant_target_points,
                             double instant_max_reliable_polling_hz, const std::string& processing_mode) {
     if (waveforms <= 0 || !std::isfinite(frequency) || frequency <= 0 ||

@@ -1,4 +1,5 @@
 #include "measure.hpp"
+#include "../sampler/adaptive_capture.hpp"
 #include "base.hpp"
 #include "../global/global.hpp"
 #include "../processor/processor.hpp"
@@ -26,6 +27,7 @@ Config::SamplingConfig failed_file_config;
 bool has_failed_file_config = false;
 
 struct InstantOptions {
+    int extra_seconds = -1;
     bool motion_risk = false;
     double threshold = 0.0;
     int target_points = 100;
@@ -65,8 +67,9 @@ bool parse_instant_options(const std::string& line_tail, InstantOptions& instant
     }
     std::string purpose;
     if (options >> purpose) {
-        if (purpose != "motion_risk") return false;
-        instant_options.motion_risk = true;
+        if (purpose == "motion_risk") instant_options.motion_risk = true;
+        else if (purpose != "adaptive" || !(options >> instant_options.extra_seconds) ||
+                 instant_options.extra_seconds < 0 || instant_options.extra_seconds > 3600) return false;
     }
     options >> std::ws;
     return options.eof();
@@ -119,6 +122,9 @@ void publish_process_result(Result::SamplingResult& destination, Result::Samplin
     destination.cycle_minimum = source.cycle_minimum;
     destination.v_inf = source.v_inf;
     destination.v_inf_valid = source.v_inf_valid;
+    destination.extra_cycles = source.extra_cycles;
+    destination.extra_seconds_used = source.extra_seconds_used;
+    destination.stop_reason = source.stop_reason;
     destination.estimate = std::move(source.estimate);
     destination.success = source.success;
     destination.error_code = source.error_code;
@@ -148,6 +154,10 @@ void publish_process_failure(Error::Code error_code,
         result.v_inf_valid = partial_result->v_inf_valid;
     }
     result.cancelled = false;
+    result.estimate.quality = Estimate::Quality();
+    result.extra_cycles = 0;
+    result.extra_seconds_used = 0;
+    result.stop_reason.clear();
     result.success = false;
     result.error_code = error_code;
 }
@@ -315,6 +325,23 @@ void emit_query_result(const Config::SamplingConfig& config,
     Base::variable(cycle_vpp);
     Base::variable(cycle_vtop);
     Base::variable(cycle_vbase);
+    if (config.adaptive()) {
+        const auto& quality = result.estimate.quality;
+        Base::line("fit_quality", quality.fit_quality);
+        Base::line("needs_longer_window", quality.needs_longer_window);
+        Base::line("tau_low", quality.tau_low);
+        Base::line("tau_high", quality.tau_high);
+        Base::line("fit_v_inf_low", quality.fit_v_inf_low);
+        Base::line("fit_v_inf_high", quality.fit_v_inf_high);
+        Base::line("tau_uncertainty", quality.tau_uncertainty);
+        Base::line("v_inf_uncertainty", quality.v_inf_uncertainty);
+        Base::line("fit_start_us", quality.fit_start_us);
+        Base::line("fit_end_us", quality.fit_end_us);
+        Base::line("fit_cycles", quality.fit_cycles);
+        Base::line("extra_cycles", result.extra_cycles);
+        Base::line("extra_seconds_used", result.extra_seconds_used);
+        Base::line("stop_reason", result.stop_reason.empty() ? std::string("offline") : result.stop_reason);
+    }
     const bool has_charge = (success || result.error_code == Error::FIT_NOT_IDENTIFIABLE) &&
         result.estimate.y && !result.estimate.time_us.empty();
     if (has_charge) {
@@ -379,7 +406,10 @@ void measure() {
         ++attempts;
         Global::result.v_inf = 0.0;
         Global::result.v_inf_valid = false;
-        success = Global::sampler->sample(Global::config, Global::result);
+        if (Global::config.adaptive()) {
+            Sampler::AdaptiveCapture capture;
+            success = capture.collect(*Global::sampler, Global::config, Global::result);
+        } else success = Global::sampler->sample(Global::config, Global::result);
         capture_acquisition_diagnostic(success);
         diagnostic_terminal_stage = success ? "sample_complete" : "sample_failed";
         if (success) {
@@ -399,7 +429,12 @@ void measure() {
             success = Processor::validate_finite_result(Global::config, Global::result);
             diagnostic_terminal_stage = success ? "success" : "validation_failed";
         }
-        if (success || !independent_mode || attempts >= 3 ||
+        if (Global::config.adaptive() && Global::result.progress.cancel_requested.load()) {
+            Global::result.error_code = Error::USER_CANCELLED;
+            Global::result.cancelled = true;
+            success = false;
+        }
+        if (success || Global::config.adaptive() || !independent_mode || attempts >= 3 ||
             Global::result.error_code != Error::INSTANT_AI_WAVEFORM_COUNT_INSUFFICIENT)
             break;
     }
@@ -437,6 +472,8 @@ void async_measure(const std::string& dump_file_path) {
     Config::SamplingConfig requested_config = Global::config;
     requested_config.auto_mode = (mode == "True");
     requested_config.motion_risk = instant_options.motion_risk;
+    requested_config.extra_seconds = instant_options.extra_seconds;
+    requested_config.supplemental_batches = 0;
     requested_config.dump_file_path = dump_file_path;
     if (!requested_config.update(number_of_waveforms, emitting_frequency, instant_options.threshold,
                                  instant_options.target_points, instant_options.max_reliable_polling_hz,
@@ -491,6 +528,7 @@ void is_measuring() {
     Base::variable(measuring);
     const bool supports_motion_risk = true;
     Base::variable(supports_motion_risk);
+    Base::line("supports_adaptive_fit", true);
 }
 
 void to_config() {
@@ -516,6 +554,8 @@ void to_config() {
     Config::SamplingConfig requested_config = Global::config;
     requested_config.auto_mode = (mode == "True");
     requested_config.motion_risk = instant_options.motion_risk;
+    requested_config.extra_seconds = instant_options.extra_seconds;
+    requested_config.supplemental_batches = 0;
     if (!requested_config.update(number_of_waveforms, emitting_frequency, instant_options.threshold,
                                  instant_options.target_points, instant_options.max_reliable_polling_hz,
                                  instant_options.waveform_processing_mode)) {
@@ -628,6 +668,9 @@ void to_process() {
 
 void clear_measure_data() {
     has_failed_file_config = false;
+    Global::result.extra_cycles = 0;
+    Global::result.extra_seconds_used = 0;
+    Global::result.stop_reason.clear();
     Global::result.charges.clear();
     Global::result.success = false;
     Global::result.instant_ai_waveforms.clear();

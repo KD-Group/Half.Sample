@@ -125,6 +125,7 @@ ChargeTrace buffered_charge(const std::vector<double>& samples, std::size_t begi
         if (rise < block_begin + 2 * window) break;
         earlier = mean_window(samples, rise - 2 * window, rise - window);
     } while (baseline > lower_bound && earlier < baseline);
+    trace.baseline.assign(samples.begin() + rise - window, samples.begin() + rise);
     // Constant-width boxcar averaging preserves an exponential's tau and plateau.
     // Never merge a partial bin across the falling edge.
     const std::size_t width = (end - begin - 1) / Constant::MaxAverageSize + 1;

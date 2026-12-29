@@ -7,12 +7,11 @@
 
 namespace Estimate {
 
-namespace {
-
 // Eliminate the linear coefficients separately for each measured charge.
 // Equal weight per cycle, regardless of polling jitter or duty cycle.
 bool evaluate_charge(const std::vector<ChargeTrace>& traces, double tau, EstimatedResult& fit,
-                     bool check_direction = false) {
+                     bool check_direction, Vector* offsets, Vector* slopes, double* inverse) {
+    if (inverse) *inverse = 0;
     fit = EstimatedResult();
     fit.tau = tau;
     for (const auto& trace : traces) {
@@ -35,6 +34,9 @@ bool evaluate_charge(const std::vector<ChargeTrace>& traces, double tau, Estimat
             const double residual = trace.voltage[i] - b - w * std::exp(-trace.time_us[i] / tau);
             sse += residual * residual;
         }
+        if (offsets) offsets->push_back(b);
+        if (slopes) slopes->push_back(w);
+        if (inverse) *inverse += (1 + count * mx * mx / xx) / traces.size();
         fit.loss += sse / count;
         fit.w += w;
         fit.b += b;
@@ -44,8 +46,6 @@ bool evaluate_charge(const std::vector<ChargeTrace>& traces, double tau, Estimat
     fit.b /= traces.size();
     return std::isfinite(fit.loss) && std::isfinite(fit.b) && std::isfinite(fit.w);
 }
-
-} // namespace
 
 bool fit_charge(const std::vector<ChargeTrace>& traces, EstimatedResult& result) {
     if (traces.empty()) return false;
