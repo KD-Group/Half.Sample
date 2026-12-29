@@ -117,6 +117,33 @@ def test_raw_time_multicycle_uses_all_cycles(client):
     assert len(r.wave) == 50
 
 
+@pytest.mark.parametrize("hz", [.125, .1])
+@pytest.mark.parametrize("cycles", [1, 32])
+@pytest.mark.parametrize("phase", [0, .005])
+def test_charge_start_between_thresholds_uses_only_complete_cycles(client, tmp_path, hz, cycles, phase):
+    for key, value in (("mock_phase_offset", phase), ("mock_noise", 0), ("mock_tau", 500000),
+                       ("mock_v0", .02), ("mock_v_inf", .146484)):
+        client.set_sampler_value(key, value)
+    path = tmp_path / "slow_rise.txt"
+    client.dump(str(path), cycles, hz, False, .1, 100, 10, "independent_cycle", extra_seconds=0)
+    while client.is_measuring:
+        time.sleep(.005)
+    client.process(str(path), "independent_cycle")
+    r = client.query()
+    assert r.success, r.message
+    assert r.instant_ai_complete_waveforms == r.fit_cycles == cycles
+    assert r.tau == pytest.approx(500000, rel=.01)
+    assert r.fit_v_inf == pytest.approx(.146484, abs=.001)
+    rows = path.read_text(encoding="ascii").splitlines()
+    cutoff = (cycles + .49) / hz
+    short = [row for row in rows if not row[0].isdigit() or float(row.split(",")[0]) < cutoff]
+    path.write_text("\n".join(short) + "\n", encoding="ascii")
+    client.process(str(path), "independent_cycle")
+    truncated = client.query()
+    assert not truncated.success and truncated.message == "instant_ai_waveform_count_insufficient"
+    assert not truncated.instant_ai_complete_waveforms
+
+
 @pytest.mark.parametrize("hz,points", [(.125, 80), (.1, 100)])
 @pytest.mark.parametrize("threshold,cycles", [(.1, 1), (.1, 32), (.125, 3), (.125, 64)])
 def test_limited_grid_survives_dump_and_replay(client, tmp_path, hz, points, threshold, cycles):

@@ -141,6 +141,10 @@ void publish_process_failure(Error::Code error_code,
                              const Result::SamplingResult* partial_result = nullptr) {
     Result::SamplingResult& result = Global::result;
     if (partial_result) {
+        result.instant_ai_complete_waveforms = partial_result->instant_ai_complete_waveforms;
+        result.instant_ai_actual_duration_seconds = partial_result->instant_ai_actual_duration_seconds;
+        result.instant_ai_late_reads = partial_result->instant_ai_late_reads;
+        result.instant_ai_interpolated_bins = partial_result->instant_ai_interpolated_bins;
         result.maximum = partial_result->maximum;
         result.minimum = partial_result->minimum;
         result.cycle_vmax = partial_result->cycle_vmax;

@@ -284,16 +284,21 @@ ReconstructionResult reconstruct_continuous(const TimedReadings& input, int requ
     const double lower = minimum + span * Constant::LowerBound;
     const double upper = minimum + span * Constant::UpperBound;
     std::vector<double> edges;
+    std::vector<double> falls;
+    bool high_seen = false;
     bool armed = false;
     for (std::size_t i = 0; i < readings.size(); ++i) {
         const auto& reading = readings[i];
         if (reading.voltage <= lower) {
             if (timed_fit && i && i + 1 < readings.size() &&
                 readings[i - 1].voltage >= upper && readings[i + 1].voltage >= upper) continue;
+            if (timed_fit && high_seen) falls.push_back(reading.actual_seconds);
+            high_seen = false;
             armed = true;
-        } else if (armed && reading.voltage >= upper) {
-            edges.push_back(reading.actual_seconds);
+        } else if (reading.voltage >= upper) {
+            if (armed) edges.push_back(reading.actual_seconds);
             armed = false;
+            high_seen = true;
         }
     }
     if (edges.empty()) {
@@ -301,6 +306,20 @@ ReconstructionResult reconstruct_continuous(const TimedReadings& input, int requ
     }
 
     const std::size_t required_edge_count = static_cast<std::size_t>(requested_waveforms) + std::size_t(1);
+    // Starting mid-charge can hide the first low-to-high crossing. Use only
+    // measured fall-to-fall cycles, with exactly one confirmed rise in each.
+    // Keep the normal period and coverage checks; never synthesize an edge.
+    std::vector<double> interior_rises;
+    if (timed_fit && edges.size() + 1 == required_edge_count && falls.size() == required_edge_count) {
+        for (std::size_t i = 0; i < edges.size(); ++i) {
+            if (!(falls[i] < edges[i] && edges[i] < falls[i + 1])) {
+                result.status = ReconstructionStatus::WaveformCountInsufficient;
+                return result;
+            }
+        }
+        interior_rises.swap(edges);
+        edges.swap(falls);
+    }
     if (edges.size() < required_edge_count) {
         result.status = ReconstructionStatus::WaveformCountInsufficient;
         return result;
@@ -370,8 +389,14 @@ ReconstructionResult reconstruct_continuous(const TimedReadings& input, int requ
         }
         // Keep actual samples separate from phase bins. A delayed next rise
         // must never move a discharge reading into the fit.
-        const double rise = edges[static_cast<std::size_t>(selected_edges[cycle])];
+        const double start = edges[static_cast<std::size_t>(selected_edges[cycle])];
         const double next = edges[static_cast<std::size_t>(selected_edges[cycle + 1])];
+        const double rise = interior_rises.empty() ? start : interior_rises[cycle];
+        if (!interior_rises.empty()) {
+            const int bin = std::min(target_points - 1, static_cast<int>(
+                (rise - start) / (next - start) * target_points + 1e-7));
+            std::rotate(bins.begin(), bins.begin() + bin, bins.end());
+        }
         auto first = std::lower_bound(readings.begin(), readings.end(), rise,
             [](const TimedReading& r, double t) { return r.actual_seconds < t; });
         const int baseline_points = std::min(10, std::max(5, target_points / 10));
