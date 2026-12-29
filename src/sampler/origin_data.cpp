@@ -1,4 +1,5 @@
 #include "sampler.hpp"
+#include "adaptive_capture.hpp"
 
 #include "../constant.hpp"
 #include <algorithm>
@@ -512,6 +513,7 @@ bool load_adaptive(std::istream& input, Config::SamplingConfig& config, Result::
     result.extra_cycles = extra;
     result.extra_seconds_used = used;
     result.stop_reason = reason;
+    Sampler::AdaptiveCapture::select_prefix(config, result);
     return true;
 }
 } // namespace

@@ -43,7 +43,7 @@ bool evaluate_charge(const std::vector<ChargeTrace>& traces, double tau, Estimat
                      bool check_direction = false, Vector* offsets = nullptr, Vector* slopes = nullptr,
                      double* inverse = nullptr);
 
-bool fit_adaptive(const std::vector<ChargeTrace>& traces, EstimatedResult& result, bool preview = false);
+bool fit_adaptive(const std::vector<ChargeTrace>& traces, EstimatedResult& result);
 
 bool fit_charge(const std::vector<ChargeTrace>& traces, EstimatedResult& result);
 

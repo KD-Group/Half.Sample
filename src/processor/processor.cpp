@@ -329,6 +329,15 @@ bool summation(const Config::SamplingConfig& config, Result::SamplingResult& res
         const bool extra = config.supplemental_batches && i >= initial_length;
         const auto block = extra ? 2 * config.waveform_length : initial_block;
         const std::size_t offset = (static_cast<std::size_t>(i) - (extra ? initial_length : 0)) % block;
+        if (config.supplemental_batches) {
+            const int initial = config.number_of_waveforms - config.supplemental_batches;
+            const int limit = extra ? initial + 1 + static_cast<int>((i - initial_length) / block) : initial;
+            if (copy_times >= limit) {
+                i += static_cast<int>(block - offset) - 1;
+                under_lower_bound = false;
+                continue;
+            }
+        }
         if (timed && offset < Constant::CroppedLength) {
             under_lower_bound = false; // independent acquisition, unknown gap and phase
             continue;
@@ -463,7 +472,7 @@ bool estimate(const Config::SamplingConfig& config, Result::SamplingResult& resu
         config.emitting_frequency < Constant::HighSpeedSamplingThreshold) {
         for (auto& trace : result.charges)
             trim_discharge(trace, result.maximum - result.minimum);
-        const bool valid = config.adaptive() ? Estimate::fit_adaptive(result.charges, result.estimate, preview)
+        const bool valid = config.adaptive() ? Estimate::fit_adaptive(result.charges, result.estimate)
                                              : Estimate::fit_charge(result.charges, result.estimate);
         if (preview) return valid;
         const auto& first = result.charges.front();

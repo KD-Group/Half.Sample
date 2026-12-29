@@ -146,7 +146,14 @@ class Sampler:
                 instant_ai_max_reliable_polling_hz: float = 10.0,
                 waveform_processing_mode: str = "threshold_accumulation", motion_risk: bool = False,
                 extra_seconds=None) -> Result:
-        command = "to_measure {} {:.12g} {}".format(number_of_waveforms, emitting_frequency, auto_mode)
+        return self._acquire("to_measure", number_of_waveforms, emitting_frequency, auto_mode,
+                             instant_ai_frequency_threshold, instant_ai_target_points_per_waveform,
+                             instant_ai_max_reliable_polling_hz, waveform_processing_mode, motion_risk, extra_seconds)
+
+    def _acquire(self, verb, number_of_waveforms, emitting_frequency, auto_mode,
+                 instant_ai_frequency_threshold, instant_ai_target_points_per_waveform,
+                 instant_ai_max_reliable_polling_hz, waveform_processing_mode, motion_risk, extra_seconds):
+        command = "{} {} {:.12g} {}".format(verb, number_of_waveforms, emitting_frequency, auto_mode)
         if (extra_seconds is not None or motion_risk or instant_ai_frequency_threshold != 0.0 or
                 instant_ai_target_points_per_waveform != 100 or
                 instant_ai_max_reliable_polling_hz != 10.0 or waveform_processing_mode != "threshold_accumulation"):
@@ -169,22 +176,9 @@ class Sampler:
              instant_ai_max_reliable_polling_hz: float = 10.0,
              waveform_processing_mode: str = "threshold_accumulation", motion_risk: bool = False,
              extra_seconds=None) -> Result:
-        command = "to_dump {} {} {:.12g} {}".format(filename, number_of_waveforms, emitting_frequency, auto_mode)
-        if (extra_seconds is not None or motion_risk or instant_ai_frequency_threshold != 0.0 or
-                instant_ai_target_points_per_waveform != 100 or
-                instant_ai_max_reliable_polling_hz != 10.0 or waveform_processing_mode != "threshold_accumulation"):
-            command += " {:.12g} {} {:.12g}".format(
-                instant_ai_frequency_threshold, instant_ai_target_points_per_waveform,
-                instant_ai_max_reliable_polling_hz)
-            if extra_seconds is not None or motion_risk or waveform_processing_mode != "threshold_accumulation":
-                command += " {}".format(waveform_processing_mode)
-            if motion_risk:
-                command += " motion_risk"
-            if extra_seconds is not None:
-                if motion_risk or auto_mode or type(extra_seconds) is not int or not 0 <= extra_seconds <= 3600:
-                    raise ValueError("adaptive requires fixed sampling and a budget of 0..3600 seconds")
-                command += " adaptive {}".format(extra_seconds)
-        return self.communicate(command)
+        return self._acquire("to_dump " + filename, number_of_waveforms, emitting_frequency, auto_mode,
+                             instant_ai_frequency_threshold, instant_ai_target_points_per_waveform,
+                             instant_ai_max_reliable_polling_hz, waveform_processing_mode, motion_risk, extra_seconds)
 
     def process(self, filename: str, waveform_processing_mode: str = None, motion_risk: bool = False) -> Result:
         command = "to_process {}".format(filename)

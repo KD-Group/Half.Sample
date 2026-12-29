@@ -128,6 +128,25 @@ def test_one_jump_followed_by_a_plateau_is_not_a_tau(client):
     assert not r.estimate
 
 
+def test_adaptive_cycle_limit_and_cancellation(client):
+    client.set_sampler_value("mock_tau", 500000)
+    client.set_sampler_value("mock_noise", .1)
+    client.set_sampler_value("mock_phase_offset", .25)
+    client.measure(1, .1, False, .1, 100, 10, "independent_cycle", extra_seconds=150)
+    while client.is_measuring:
+        time.sleep(.01)
+    r = client.query()
+    assert r.success and r.fit_quality == "limited" and r.extra_cycles == 7
+    assert r.stop_reason == "cycle_limit" and r.extra_seconds_used == 70 and r.fit_cycles == 8
+    client.set_sampler_value("mock_work_iterations", 100000000)
+    client.measure(1, .1, False, .1, 100, 10, "independent_cycle", extra_seconds=150)
+    client.cancel_sampling()
+    while client.is_measuring:
+        time.sleep(.01)
+    cancelled = client.query()
+    assert not cancelled.success and cancelled.cancelled and not cancelled.estimate and not cancelled.wave
+
+
 def test_failing_v2_does_not_replace_buffered_config(client, tmp_path):
     client.communicate("to_config 1 2 False 0 100 10 independent_cycle")
     client.process(str(instant_file(tmp_path / "flat.txt", 0)), "independent_cycle")

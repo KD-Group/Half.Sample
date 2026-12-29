@@ -33,9 +33,13 @@ bool AdaptiveCapture::more(const Config::SamplingConfig& base, Result::SamplingR
     const bool ready = Commander::Processor::align(c, preview) && Commander::Processor::summation(c, preview);
     preview.instant_ai_readings.swap(result.instant_ai_readings);
     preview.totalSamplingBuffer.swap(result.totalSamplingBuffer);
-    if (!ready) return stop("alignment");
+    if (!ready) return stop(last_valid ? "extra_rejected" : "alignment");
+    const bool valid = Commander::Processor::estimate(c, preview, true);
     const auto& q = preview.estimate.quality;
-    Commander::Processor::estimate(c, preview, true);
+    if (!valid && last_valid) return stop("extra_rejected");
+    if (!valid && !q.needs_longer_window) return stop("no_transition");
+    if (!valid && result.extra_cycles >= 2) return stop("no_curvature");
+    last_valid = valid;
     if (q.fit_quality == "ok") return stop("precision");
     biased = q.window_bias ? biased + 1 : 0;
     if (biased >= 2) return stop("window_bias");
@@ -110,6 +114,23 @@ bool AdaptiveCapture::collect(Sampler& device, Config::SamplingConfig& config, R
         return false;
     }
     config = expanded(config, result.extra_cycles);
-    return Sampler::dump_origin_data(config, result);
+    if (!Sampler::dump_origin_data(config, result)) return false;
+    select_prefix(config, result);
+    return true;
+}
+
+// Keep the rejected raw batch in the dump. Only the fitted prefix is
+// shortened. Time and cycle usage still include the rejected acquisition.
+void AdaptiveCapture::select_prefix(Config::SamplingConfig& c, Result::SamplingResult& result) {
+    if (result.stop_reason != "extra_rejected" || result.extra_cycles < 1) return;
+    --c.number_of_waveforms;
+    if (c.is_instant()) {
+        const double end = (c.number_of_waveforms + 1.) / c.emitting_frequency;
+        auto& readings = result.instant_ai_readings;
+        while (!readings.empty() && readings.back().planned_seconds > end + 1e-9) readings.pop_back();
+    } else {
+        --c.supplemental_batches;
+        result.totalSamplingBuffer.resize(c.buffered_count());
+    }
 }
 } // namespace Sampler

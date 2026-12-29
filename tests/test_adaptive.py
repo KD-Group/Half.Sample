@@ -65,6 +65,10 @@ def test_extra_instant_budget_and_replay(client, tmp_path, budget, extra):
     assert replay.fit_quality == r.fit_quality and replay.fit_cycles == r.fit_cycles
     assert replay.tau == pytest.approx(r.tau, rel=1e-5)
     assert replay.fit_v_inf == pytest.approx(r.fit_v_inf, abs=.00001)
+    for key in ('stop_reason', 'fit_start_us', 'fit_end_us', 'tau_low', 'tau_high',
+                'fit_v_inf_low', 'fit_v_inf_high', 'tau_uncertainty', 'v_inf_uncertainty'):
+        assert getattr(r, key) == getattr(replay, key)
+    assert replay.instant_ai_planned_duration_seconds == r.instant_ai_planned_duration_seconds
 
 
 @pytest.mark.parametrize("mode", ["independent_cycle", "threshold_accumulation"])
@@ -92,3 +96,47 @@ def test_accurate_fit_needs_no_extra_cycles(client):
     assert r.success and r.fit_quality == "ok"
     assert r.extra_cycles == 0 and r.stop_reason == "precision"
     assert r.tau == pytest.approx(500000, rel=.001)
+
+
+def test_almost_discrete_step_cannot_create_tau(client, tmp_path):
+    path = instant_file(tmp_path / "step.txt", 0)
+    lines = path.read_text().splitlines()
+    for index in range(201):
+        phase = (index - 25) % 100
+        if phase < 50:
+            row = lines[8 + index].split(',')
+            row[2] = str(.2 + 1e-6 * phase if phase < 2 else .3)
+            lines[8 + index] = ','.join(row)
+    path.write_text('\n'.join(lines) + '\n')
+    client.communicate("to_config 1 0.1 False 0.1 100 10 independent_cycle adaptive 0")
+    client.process(str(path), "independent_cycle")
+    r = client.query()
+    assert not r.success and r.fit_quality == "invalid" and not r.needs_longer_window
+
+
+def test_unresolvable_step_does_not_spend_all_cycles(client):
+    client.set_sampler_value("mock_tau", 100)
+    client.set_sampler_value("mock_noise", 0)
+    client.measure(1, .1, False, .1, 100, 10, "independent_cycle", extra_seconds=100)
+    r = finish(client)
+    assert not r.success and r.extra_cycles == 0 and r.stop_reason == "no_transition"
+
+
+def test_threshold_uses_the_supplement_and_not_a_spare_initial_charge(client, tmp_path):
+    import math
+    period = 200000
+    high = ','.join('%.9f' % (.2 - .05 * math.exp(-i / 50000.)) for i in range(period // 2))
+    high2 = ','.join('%.9f' % (.24 - .05 * math.exp(-i / 50000.)) for i in range(period // 2))
+    batches = ['0,' * 50000 + y + ',0' * 50000 for y in (high, high, high2, high2)]
+    path = tmp_path / "supplement.txt"
+    path.write_text('#HALF_SAMPLE_ADAPTIVE_V1\nbuffered 1 5 threshold_accumulation 1 0.4 budget\n' +
+                    ','.join(batches))
+    client.process(str(path))
+    r = client.query()
+    assert r.success and r.fit_v_inf == pytest.approx(.22, abs=.0001)
+    path.write_text('#HALF_SAMPLE_ADAPTIVE_V1\nbuffered 1 5 threshold_accumulation 1 0.4 extra_rejected\n' +
+                    ','.join(batches[:2]) + ',0' * (period * 2))
+    client.process(str(path))
+    kept = client.query()
+    assert kept.success and kept.fit_cycles == 1 and kept.fit_v_inf == pytest.approx(.2, abs=.0001)
+    assert kept.extra_seconds_used == .4 and kept.extra_cycles == 1 and kept.stop_reason == "extra_rejected"

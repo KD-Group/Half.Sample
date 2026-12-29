@@ -94,7 +94,7 @@ std::size_t block_length(const Vector& v) {
 // Profile out the two linear coefficients per cycle. The gradient below
 // is dV/d(log tau) orthogonal to {1, exp(-t/tau)}. This gives a fast
 // one-step refit per draw; the nonlinear profile is evaluated separately.
-void uncertainty(const Window& win, Quality& q, bool preview) {
+void uncertainty(const Window& win, Quality& q) {
     const auto& traces = win.samples;
     const double tau = win.fit.tau;
     const auto k = traces.size();
@@ -138,7 +138,7 @@ void uncertainty(const Window& win, Quality& q, bool preview) {
     if (!(info > 0)) return;
     std::mt19937 rng(31017);
     Vector shifts, volts;
-    const int trials = preview ? 200 : 1000;
+    const int trials = 1000;
     for (int draw = 0; draw < trials; ++draw) {
         double score = 0, dv = 0;
         for (const auto& block : blocks) {
@@ -219,7 +219,7 @@ void uncertainty(const Window& win, Quality& q, bool preview) {
 
 } // namespace
 
-bool fit_adaptive(const Traces& raw, EstimatedResult& result, bool preview) {
+bool fit_adaptive(const Traces& raw, EstimatedResult& result) {
     result = EstimatedResult();
     result.quality.fit_cycles = static_cast<int>(raw.size());
     if (raw.empty()) return false;
@@ -239,6 +239,19 @@ bool fit_adaptive(const Traces& raw, EstimatedResult& result, bool preview) {
     }
     double noise = median(differences) / 1.652;
 
+    // A delayed step can have a finite least-squares optimum even when
+    // there is no acquired point between the two levels. Noise on either
+    // plateau must not count as an observed transition.
+    bool resolved = false;
+    for (const auto& trace : raw) {
+        const auto& y = trace.voltage;
+        double jump = 0;
+        for (std::size_t i = 1; i < y.size(); ++i) jump = std::max(jump, y[i] - y[i - 1]);
+        auto limits = std::minmax_element(y.begin(), y.end());
+        double span = *limits.second - *limits.first;
+        if (span > 1e-10 && (jump < .90 * span || jump < 6 * noise)) resolved = true;
+    }
+    if (!resolved) return false;
     Window best;
     Window full = candidate(raw, 0, 1., noise);
     const double scale = noise / std::sqrt(static_cast<double>(raw.size()));
@@ -264,7 +277,7 @@ bool fit_adaptive(const Traces& raw, EstimatedResult& result, bool preview) {
     q.fit_cycles = static_cast<int>(raw.size());
     q.fit_start_us = best.start.front();
     q.fit_end_us = q.fit_start_us + best.samples.front().time_us.back();
-    uncertainty(best, q, preview);
+    uncertainty(best, q);
 
     // Same start, progressively longer ends. Require consistent signed
     // prediction errors, not merely a difference between two noisy fits.

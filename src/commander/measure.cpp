@@ -279,6 +279,8 @@ void emit_query_result(const Config::SamplingConfig& config,
     bool cancelled = result.cancelled || result.error_code == Error::USER_CANCELLED;
     int instant_ai_complete_waveforms = result.instant_ai_complete_waveforms;
     double instant_ai_planned_duration_seconds = config.instant_ai_planned_duration_seconds;
+    if (config.adaptive() && config.is_instant())
+        instant_ai_planned_duration_seconds = result.progress.planned_milliseconds.load() / 1000.;
     double instant_ai_actual_duration_seconds = result.instant_ai_actual_duration_seconds;
     Base::variable(error_category);
     Base::variable(retryable);
@@ -397,44 +399,45 @@ void emit_query_result(const Config::SamplingConfig& config,
 } // namespace
 
 void measure() {
+    Config::SamplingConfig acquired = Global::config;
     bool success = false;
-    const bool independent_mode = Global::config.waveform_processing_mode == "independent_cycle" &&
-                                  !Global::config.is_instant();
+    const bool independent_mode = acquired.waveform_processing_mode == "independent_cycle" &&
+                                  !acquired.is_instant();
     int attempts = 0;
 
     while (true) {
         ++attempts;
         Global::result.v_inf = 0.0;
         Global::result.v_inf_valid = false;
-        if (Global::config.adaptive()) {
+        if (acquired.adaptive()) {
             Sampler::AdaptiveCapture capture;
-            success = capture.collect(*Global::sampler, Global::config, Global::result);
-        } else success = Global::sampler->sample(Global::config, Global::result);
+            success = capture.collect(*Global::sampler, acquired, Global::result);
+        } else success = Global::sampler->sample(acquired, Global::result);
         capture_acquisition_diagnostic(success);
         diagnostic_terminal_stage = success ? "sample_complete" : "sample_failed";
         if (success) {
-            success = Processor::align(Global::config, Global::result);
+            success = Processor::align(acquired, Global::result);
             diagnostic_terminal_stage = success ? "align_complete" : "align_failed";
         }
         if (success) {
-            success = Processor::summation(Global::config, Global::result);
+            success = Processor::summation(acquired, Global::result);
             diagnostic_terminal_stage = success ? "summation_complete" : "summation_failed";
         }
         if (success) {
-            success = Processor::estimate(Global::config, Global::result);
+            success = Processor::estimate(acquired, Global::result);
             diagnostic_terminal_stage = success ? "estimate_complete" : "estimate_failed";
         }
         if (success) {
             Global::result.success = true;
-            success = Processor::validate_finite_result(Global::config, Global::result);
+            success = Processor::validate_finite_result(acquired, Global::result);
             diagnostic_terminal_stage = success ? "success" : "validation_failed";
         }
-        if (Global::config.adaptive() && Global::result.progress.cancel_requested.load()) {
+        if (acquired.adaptive() && Global::result.progress.cancel_requested.load()) {
             Global::result.error_code = Error::USER_CANCELLED;
             Global::result.cancelled = true;
             success = false;
         }
-        if (success || Global::config.adaptive() || !independent_mode || attempts >= 3 ||
+        if (success || acquired.adaptive() || !independent_mode || attempts >= 3 ||
             Global::result.error_code != Error::INSTANT_AI_WAVEFORM_COUNT_INSUFFICIENT)
             break;
     }
